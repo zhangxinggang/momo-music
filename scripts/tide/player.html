@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>潮汐以外 · Momo Music</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--mint:#82e5d6;--dim:#acbbce;--line:#324051}
+body{margin:0;color:#edf5ff;background:#0d1621;font:15px/1.5 "Microsoft YaHei UI",sans-serif}
+main{max-width:1240px;margin:auto;height:100dvh;padding:clamp(16px,4vw,50px);display:grid;grid-template-columns:minmax(300px,39%) 1fr;gap:6%}
+aside,section{display:flex;flex-direction:column;min-height:0;min-width:0}
+header{flex:none;position:relative;overflow:hidden;isolation:isolate;padding:20px 24px;background:linear-gradient(160deg,#315662,#22344c 58%,#131d30);border-radius:12px}
+header svg{position:absolute;bottom:0;right:0;width:100%;height:100%;object-fit:cover;z-index:-1}
+header small{color:white}header p{letter-spacing:.12em;font:600 12px "Segoe UI";color:#a9f1e7}
+h1,h2,p{margin:0}h1{text-shadow:0 2px 8px #15324d;font:600 40px/1.6 STSong,SimSun,serif;letter-spacing:.1em}
+small{font:13px "Segoe UI",sans-serif;color:var(--dim);font-variant-numeric:tabular-nums}
+button,a{font:inherit;color:inherit;background:transparent;border:0;cursor:pointer;border-radius:5px;text-decoration:none}
+button:focus-visible,a:focus-visible{outline:2px solid var(--mint)}
+button:hover,a:hover{color:var(--mint);background:#ffffff09}
+#list,#lyrics{overflow-y:auto;scrollbar-color:var(--line) transparent;scrollbar-width:thin;min-height:0}
+#list{margin-top:16px}
+#list button{display:grid;grid-template-columns:28px 1fr auto;align-items:center;gap:6px;width:100%;text-align:left;padding:14px 12px;border-bottom:1px solid #ffffff0e}
+#list [aria-current]{color:var(--mint);background:#20333e}
+#list [aria-current] small:first-child{color:var(--mint)}
+section{text-align:center;padding-top:16px;gap:15px}
+h2{font-size:clamp(26px,3vw,40px);letter-spacing:.03em;margin-bottom:3px}
+#lyrics{flex:1;mask-image:linear-gradient(transparent,#000 15%,#000 85%,transparent);padding-block:10vh;scroll-behavior:smooth}
+#lyrics button{display:block;width:100%;padding:clamp(7px,1.4vh,15px) 0;color:var(--dim);font-size:clamp(17px,2vw,23px);transition:color .3s}
+#lyrics button:hover{color:white}
+#lyrics button[aria-current]{color:var(--mint);font-weight:bold}
+#controls,footer{display:flex;align-items:center;justify-content:center;gap:12px}
+#controls button{flex:none;font-size:23px;height:40px;width:40px;border:1px solid var(--line)}
+audio{min-width:0;flex:1;height:46px}
+footer{color:var(--dim);font-size:13px;gap:20px;flex-wrap:wrap}
+footer a{padding:5px}
+#sounds{display:block;margin-top:5px}
+#chorus{color:var(--mint);background:#1d373c;padding:5px 9px;white-space:nowrap}
+@media(max-width:740px){main{display:flex;flex-direction:column;gap:10px}aside{height:27vh;flex:none}header{padding:6px 14px;display:flex;justify-content:space-between;align-items:center}h1{font-size:23px}header p,header svg{display:none}#list{margin-top:5px}#list button{padding:7px}section{flex:1;padding:0;gap:8px}footer{gap:8px}#lyrics{padding-block:6vh}}
+@media(prefers-reduced-motion:reduce){#lyrics{scroll-behavior:auto}#lyrics button{transition:none}}
+@media(max-width:520px){
+ footer{gap:4px;font-size:12px}
+ footer a{white-space:nowrap;padding:6px 2px}
+ #chorus{padding:6px}
+ #meta,#sounds{font-size:12px}
+}
+</style>
+<main>
+<aside>
+<header>
+<svg viewBox="0 0 400 180" preserveAspectRatio="none" aria-hidden="true"><defs><linearGradient id="sky" x2="0" y2="1"><stop stop-color="#ffdcaa"/><stop offset="1" stop-color="#f4927b"/></linearGradient></defs>
+<circle cx="317" cy="95" r="42" fill="url(#sky)"/>
+<path fill="#60929a" d="M0 168 Q90 102 181 121 T400 75 V180H0Z"/>
+<path fill="#355f71" d="M0 128 Q68 92 167 135 T400 92 V180H0Z"/>
+<path fill="#193246" d="M0 140 Q160 181 251 146 T400 121 V180H0Z"/>
+<path fill="#ffc191" d="M316 130 Q275 139 308 147 T282 180 L268 180 Q333 156 303 149 T316 130"/></svg>
+<p>MOMO MUSIC</p><h1>潮汐以外</h1><small id="time">{{total}}</small>
+</header>
+<div id="list" aria-label="曲目"></div>
+</aside>
+<section>
+<div><h2 id="title"></h2><small id="meta"></small><small id="sounds"></small></div>
+<div id="lyrics" aria-label="点歌词跳转"></div>
+<div id="controls"><button id="prev" aria-label="上一首">‹</button><audio id="audio" controls preload="metadata"></audio><button id="next" aria-label="下一首">›</button></div>
+<footer><button id="chorus">直达副歌</button><a id="wav" download>整曲 WAV</a><a id="lrc" download>同步歌词</a><a id="score" download>带词曲谱</a><a id="midi" download>分轨 MIDI</a></footer>
+</section>
+</main>
+<script>
+const songs=/*SONGS*/;
+const get=id=>document.getElementById(id);
+const audio=get("audio"),lyric=get("lyrics"),list=get("list");
+let index=0,active=-1;
+get("time").prepend(songs.length+" 首 · ");
+function button(target,text,fn){
+ const b=document.createElement("button");b.textContent=text;b.onclick=fn;target.append(b);return b
+}
+songs.forEach((w,i)=>{
+ const b=button(list,w.title,()=>choose(i,true));
+ const num=document.createElement("small"),time=document.createElement("small");
+ num.textContent=w.id;time.textContent=w.clock;b.prepend(num);b.append(time)
+});
+function choose(i,play){
+ index=(i+songs.length)%songs.length;const w=songs[index];
+ list.querySelector("[aria-current]")?.removeAttribute("aria-current");
+ const selected=list.children[index];selected.setAttribute("aria-current","true");selected.scrollIntoView({block:"nearest"});
+ get("title").textContent=w.title;
+ get("meta").textContent=[w.theme,w.key,w.bpm+" BPM",w.voice].join("　·　");
+ get("sounds").textContent=w.sounds.map((s,k)=>["主奏","和弦","铺底"][k]+" "+s).join(" · ");
+ get("chorus").onclick=()=>{audio.currentTime=w.chorus;audio.play()};
+ lyric.replaceChildren();lyric.scrollTop=0;active=-1;
+ w.lines.forEach(([at,text])=>button(lyric,text,()=>{audio.currentTime=at;audio.play()}));
+ for(const [id,file] of Object.entries({wav:"完整混音.wav",lrc:"歌词.lrc",score:"主旋律.musicxml",midi:"乐队.mid"})){
+   get(id).href=w.id+"/"+file;get(id).download=w.title+"."+file.split(".").pop();
+ }
+ audio.src=get("wav").href;
+ if(play)audio.play();
+}
+audio.ontimeupdate=()=>{
+ const t=audio.currentTime;
+ const k=songs[index].lines.findIndex(([a,_,b])=>a<=t&&t<b+.35);
+ if(k===active)return;
+ lyric.children[active]?.removeAttribute("aria-current");active=k;
+ if(k<0)return;
+ const el=lyric.children[k];el.setAttribute("aria-current","true");
+ lyric.scrollTop+=el.getBoundingClientRect().top-lyric.getBoundingClientRect().top-(lyric.clientHeight-el.clientHeight)/2;
+};
+audio.onended=()=>{if(index+1<songs.length)choose(index+1,true)};
+get("prev").onclick=()=>choose(index-1,true);
+get("next").onclick=()=>choose(index+1,true);
+choose(0,false);
+</script>
+</html>

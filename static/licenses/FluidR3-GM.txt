@@ -1,0 +1,11 @@
+The MP3 files in samples/gm are selected unmodified note samples from FluidR3_GM
+by Frank Wen and the Fluid Soundfont contributors, rendered for MIDI.js by the
+midi-js-soundfonts project.
+
+Soundfont and rendering credits:
+https://github.com/gleitz/midi-js-soundfonts/tree/gh-pages/FluidR3_GM
+https://github.com/gleitz/midi-js-soundfonts/blob/gh-pages/README.md
+
+The sample collection is distributed under Creative Commons Attribution 3.0
+United States, as identified by that project:
+https://creativecommons.org/licenses/by/3.0/us/

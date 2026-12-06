@@ -1,0 +1,11 @@
+node_modules/
+dist/
+target/
+.build/
+__pycache__/
+/outputs/
+.env
+.env.*
+!.env.example
+apps/desktop/src-tauri/resources/harness.zip
+apps/desktop/src-tauri/gen/

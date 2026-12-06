@@ -1,0 +1,201 @@
+{
+  "chart": {
+    "url": "https://xingyuan.beer/board/douyin/douyin-music-hot",
+    "json": "https://xingyuan.beer/charts.json",
+    "released_at": "2026-12-25",
+    "captured_at": "2027-01-01T01:35:04+08:00",
+    "queried_at": "2027-01-01T01:56:31+08:00",
+    "total": 61,
+    "selected": 50,
+    "archived_snapshot": "https://raw.githubusercontent.com/gezhongjian/xingyuan-charts-data/main/data/2027-01-01/0135.json"
+  },
+  "source": {
+    "live_bpm": 50,
+    "local_rows": 48,
+    "local_sources": [
+      "docs/architecture/douyin-hot50-20261219.csv",
+      "docs/architecture/douyin-hot50-20261219.lyric-patterns.json"
+    ],
+    "matching_archive_ids": 50
+  },
+  "bpm": {
+    "n": 50,
+    "quartiles": [
+      77.0,
+      105.5,
+      128.0
+    ]
+  },
+  "bpm_vocal": {
+    "n": 39,
+    "quartiles": [
+      74.0,
+      104.0,
+      126.5
+    ]
+  },
+  "clip_seconds": {
+    "n": 50,
+    "quartiles": [
+      32.437,
+      60.0,
+      156.981
+    ]
+  },
+  "marker_beats": {
+    "n": 33,
+    "quartiles": [
+      7.9,
+      8.0,
+      8.0
+    ]
+  },
+  "lines": {
+    "n": 31,
+    "quartiles": [
+      22.0,
+      29.0,
+      45.5
+    ]
+  },
+  "max_repeat": {
+    "n": 31,
+    "quartiles": [
+      2.0,
+      2.0,
+      3.0
+    ]
+  },
+  "chinese_characters": {
+    "n": 27,
+    "quartiles": [
+      7.25,
+      10.0,
+      11.0
+    ]
+  },
+  "repeated_characters": {
+    "n": 21,
+    "quartiles": [
+      7.0,
+      8.0,
+      11.0
+    ]
+  },
+  "other_characters": {
+    "n": 25,
+    "quartiles": [
+      8.0,
+      9.0,
+      11.0
+    ]
+  },
+  "clip_type": {
+    "sing": 39,
+    "music": 10,
+    "speech": 1
+  },
+  "patterns": {
+    "n": 26,
+    "objects": 25,
+    "question": 15,
+    "couplet": 21,
+    "firstSecond": 20,
+    "senses": 15,
+    "timePair": 2,
+    "near": 7,
+    "pairs": 1045,
+    "rhymes": 553,
+    "rhyme_ratio": 0.5292
+  },
+  "tempo_bands": {
+    "40-79": 16,
+    "80-99": 7,
+    "100-119": 7,
+    "120-139": 17,
+    "140-199": 3
+  },
+  "vocal_only": {
+    "marker_beats": {
+      "n": 24,
+      "quartiles": [
+        6.925,
+        8.0,
+        8.0
+      ]
+    },
+    "lines": {
+      "n": 30,
+      "quartiles": [
+        21.5,
+        29.0,
+        46.25
+      ]
+    },
+    "max_repeat": {
+      "n": 30,
+      "quartiles": [
+        2.0,
+        2.0,
+        3.0
+      ]
+    },
+    "chinese_characters": {
+      "n": 26,
+      "quartiles": [
+        7.125,
+        9.25,
+        11.0
+      ]
+    },
+    "repeated_characters": {
+      "n": 21,
+      "quartiles": [
+        7.0,
+        8.0,
+        11.0
+      ]
+    },
+    "other_characters": {
+      "n": 25,
+      "quartiles": [
+        8.0,
+        9.0,
+        11.0
+      ]
+    }
+  },
+  "marker_groups": {
+    "about_4": 8,
+    "about_8": 25
+  },
+  "short_samples": {
+    "source": "outputs/2026-12-12/connected-release-vocals.json",
+    "matched": 4,
+    "passed": 4,
+    "unknown": 46,
+    "ranks": [
+      1,
+      9,
+      10,
+      16
+    ],
+    "thresholds": {
+      "voicing_ratio_min": 0.4,
+      "voice_to_mix_db_min": -22,
+      "sustains_250ms_min": 1
+    },
+    "seconds_per_excerpt": 4.32,
+    "descriptive_medians": {
+      "span_semitones": 12.035,
+      "voicing_ratio": 0.742,
+      "voice_to_mix_db": -5.25,
+      "sustains_250ms": 4.0,
+      "pitch_change_p90_cents": 31.6,
+      "dynamics_db": 17.69
+    },
+    "minimum_for_model": 5,
+    "note_step_ratio_count": 0,
+    "note_onsets_count": 0
+  }
+}

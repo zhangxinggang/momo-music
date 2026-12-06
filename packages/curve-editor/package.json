@@ -1,0 +1,11 @@
+{
+  "name": "@momo/curve-editor",
+  "private": true,
+  "type": "module",
+  "exports": "./CurveEditor.vue",
+  "dependencies": {
+    "leafer": "npm:leafer-ui@^1.9.0",
+    "vue": "^3.5.0",
+    "@momo/music-core": "workspace:*"
+  }
+}

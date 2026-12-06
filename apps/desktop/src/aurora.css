@@ -1,0 +1,164 @@
+/* Aurora console — the visualizer, key bed and score share one set of light cues. */
+:root {
+  --mint:#57f1dc;
+  --violet:#9a86ff;
+  --rose:#fc79be;
+  --line:#2a3453;
+  --ink:#edf4ff;
+  --muted:#99acca;
+  --panel:#11172a;
+  --deep:#090c19;
+  color:var(--ink);
+  font-family:"Segoe UI Variable Text","Microsoft YaHei UI","Segoe UI",sans-serif;
+  background:var(--deep);
+}
+body {
+  background:
+    radial-gradient(ellipse at 10% 2%,#14374d6b,transparent 39%),
+    radial-gradient(ellipse at 90% 0%,#3a225e70,transparent 45%),
+    var(--deep);
+}
+button, summary { transition:color .16s,background-color .16s,border-color .16s,box-shadow .16s; }
+.top {
+  background:#0a0e1eef;
+  border-color:#263050;
+  box-shadow:0 4px 24px #05081340;
+  backdrop-filter:blur(20px);
+}
+.brand {font-family:"Segoe UI Variable Display","Segoe UI",sans-serif; font-size:21px; letter-spacing:-.8px; font-weight:750}
+.brand em{font-weight:450;letter-spacing:-.65px}
+.logo {gap:2px;transform:skewX(-10deg);filter:drop-shadow(0 0 7px #48deff44)}
+.logo b {background:linear-gradient(#94fff3,#45e5dd);border-radius:4px}
+.logo b:nth-child(3){background:linear-gradient(#7ce5ff,#808dff)}
+.logo b:nth-child(4){background:linear-gradient(#59deff,#bd81ff)}
+.logo b:nth-child(5){background:linear-gradient(#aa8afe,#f49dde)}
+.top nav{gap:6px}
+.top nav button{position:relative;display:flex;align-items:center;justify-content:center;gap:8px;font-size:14px;letter-spacing:.055em;border:0;color:#a4b1cc}
+.top nav .mode-icon{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linejoin:round;stroke-linecap:round}
+.top nav button.on{background:linear-gradient(0deg,#4fead81b,transparent);color:var(--mint)}
+.top nav button.on::after{content:"";position:absolute;inset:auto 8px 0;height:2px;background:var(--mint);box-shadow:0 0 14px #57f1dca8;border-radius:2px}
+.top nav button:hover:enabled{color:#e5ffff;background-color:#37536a3b}
+.top nav button.on .mode-icon{filter:drop-shadow(0 0 6px #57f1dc77)}
+.app .window-controls button:hover{background-color:#27334b}
+.app .window-controls .window-close:hover{background:#be3152}
+.perform-main .instrument-bar {margin-bottom:clamp(8px,1.65vh,16px);align-items:center}
+.instrument-heading,.stage-status{display:flex;align-items:center}
+.instrument-heading {gap:14px;min-width:0}
+.instrument-heading h1{font-size:clamp(18px,1.75vw,24px);letter-spacing:.04em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.keyboard-range,.active-pitches,.catalog-index {font:500 12px/1.4 "Cascadia Mono",Consolas,monospace;letter-spacing:.05em;color:#98abcb}
+.keyboard-range{border-left:1px solid #40506d;padding-left:14px;white-space:nowrap}
+.stage-status{font-size:12px;color:#b2c3dc;gap:9px;margin-left:auto;white-space:nowrap}
+.stage-status i{width:6px;height:6px;border-radius:50%;background:var(--mint);box-shadow:0 0 0 4px #57f1dc13,0 0 12px #38e5c97f}
+.active-pitches{color:var(--mint);font-size:15px;margin-right:10px}
+.stage-status.active {color:var(--mint)}
+.perform-main .perform-settings>summary,.perform-main .score-lyrics-edit,.perform-main .score-transfer summary,
+.record-actions button,.record-library .heading>button,.record-pager button,.record-pager select{
+  background-color:#1b2339;border-color:#344263;color:#d6e4fe
+}
+.perform-main .perform-settings>summary:hover,.record-library button:not(:disabled):hover{
+  background-color:#253456;border-color:#537499;color:#fff
+}
+.perform-main .library,.record-library .records{
+  border-color:#293451;
+  background:linear-gradient(115deg,#131d32f5,#10162af7 54%,#161730f5);
+  box-shadow:inset 0 1px #a3bfff08,0 15px 45px #0106153b
+}
+.perform-main .instrument{
+  border:1px solid transparent;
+  background:linear-gradient(#0b1124,#0d1020) padding-box,linear-gradient(115deg,#317477,#43377d 71%,#713758) border-box;
+  box-shadow:inset 0 1px #ffffff09,0 14px 46px #0104115e
+}
+.perform-main .key-scroll{padding:0 10px 11px;background:transparent;scrollbar-color:#3d547b transparent;scrollbar-width:thin}
+.perform-main .instrument .piano-spectrum{
+  min-width:690px;
+  padding:0;
+  background:
+    radial-gradient(ellipse at 16% 70%,#0870803a,transparent 36%),
+    radial-gradient(ellipse at 56% 67%,#4934a53d,transparent 45%),
+    radial-gradient(ellipse at 89% 60%,#b6418a29,transparent 45%),
+    radial-gradient(circle at 1px 1px,#a7bde51c 1px,transparent 1px) 0 0/16px 16px;
+  border:0;
+}
+.perform-main .keyboard{gap:1.5px;border-top:3px solid #080a18;isolation:isolate}
+.perform-main .keyboard::before {
+  content:"";position:absolute;inset:-4px 0 auto;height:1.5px;
+  background:linear-gradient(90deg,#36f0d8,#6aaaff,#a781ff,#ff7cb9);
+  box-shadow:0 0 12px #7789ffd1
+}
+.keyboard button{transition:transform .07s,box-shadow .07s;touch-action:none}
+.perform-main .white-key{background:linear-gradient(#a2b3cb 0%,#dfe9fa 12%,#f6f8ff 42%,#e0e8f7 93%,#f6faff 96%);color:#394461;box-shadow:inset 0 -5px #95a3ba,inset 1px 0 0 #fff8,inset -1px 0 #7182a23d}
+.white-key span{font-size:12px;font-weight:600}
+.perform-main .white-key:hover:enabled{background:linear-gradient(#a8c8dc,#edffff 40%,#c7f6fa 97%)}
+.perform-main .black-key{z-index:2;border-bottom:5px solid #3b4762;box-shadow:inset 1px 0 #ffffff18,inset -1px 0 #0003,1px 4px 4px #090f2770;background:linear-gradient(94deg,#050814 4%,#202942 29%,#161d33 75%,#070d1c)}
+.perform-main .black-key:hover:enabled{background:linear-gradient(90deg,#0d172a,#364765 50%,#151c32)}
+.perform-main .keyboard .white-key.down{transform:translateY(2px);background:linear-gradient(#439caa,#dcfffa 35%,#56efd8 97%);box-shadow:inset 0 -3px #15978e,0 0 22px #52ffdf9e}
+.perform-main .keyboard .black-key.down{background:linear-gradient(#1b214d,#544fa2 65%,#bb9fff);box-shadow:0 1px 14px #876affba;border-color:#715be0;transform:translateY(2px)}
+.perform-main .library-tools .switch{background:#0b1123;border-color:#2c3856}
+.perform-main .library-tools .switch .sel{border-color:#336373;background:#193842;color:#78f8e7}
+.perform-main .reader-tools .reader-play,.record-library .is-playing .record-actions .record-play {
+  display:inline-flex;align-items:center;justify-content:center;gap:5px;
+  background:linear-gradient(105deg,#68f8da,#6dd8f8);border:0;color:#072034;font-weight:700;
+  box-shadow:0 3px 16px #33decd20
+}
+.perform-main .reader-tools .reader-play:hover:enabled,.record-library .is-playing .record-actions .record-play:hover:enabled{background:#a5fff2;color:#071529}
+.perform-main .score-paper{background:#0b1224;color:#c5d6f1;border:1px solid #2b3a59;border-radius:9px;box-shadow:inset 0 0 25px #05081966}
+.perform-main .clefs rect{fill:#0b1224}
+.perform-main .clefs text{fill:#8f9fc6}
+.perform-main .staff-lines{stroke:#4a5a7e}
+.perform-main .score-note:hover,.perform-main .score-note.sounding{color:var(--mint)}
+.perform-main .score-note.sounding{filter:drop-shadow(0 0 5px #57f1dc8c)}
+.perform-main .score-note:hover .note-hit{fill:#57f1dc12}
+.perform-main .score-paper .score-note.upcoming .note-hit{fill:#57f1dc17}
+.perform-main .score-playhead{background:#57f1dc8c;box-shadow:0 0 14px #57f1dc77}
+.perform-main .score-playhead::before{border-top-color:var(--mint)}
+.perform-main .lyrics-lines .current{font-weight:710;text-shadow:0 1px 15px #a4abff34}
+.perform-main .lyrics-lines .current::before,.perform-main .lyrics-lines .current::after{
+  content:""; display:inline-block; width:clamp(15px,4vw,75px);height:1px;vertical-align:middle;
+  margin-inline:17px;background:linear-gradient(90deg,transparent,#52d8c9b8)
+}
+.perform-main .lyrics-lines .current::after{transform:rotate(180deg)}
+.records-main .record-library h1{font-size:24px;letter-spacing:.04em}
+.records-main .record-library .crumb{font:600 11px/1.4 "Segoe UI",sans-serif;letter-spacing:.16em;color:var(--mint)}
+.record-library .record-list{scrollbar-color:#334663 transparent;scrollbar-width:thin}
+.record-library article{border-color:#2a355080;transition:background .15s}
+.record-library article:hover{background:#b3d5ff08}
+.record-library .records article.is-playing{background:linear-gradient(90deg,#17504e66,#18214555);box-shadow:inset 3px 0 var(--mint)}
+.catalog-index{color:#8095b7}
+.record-library .record-visual{
+  background:repeating-linear-gradient(90deg,#d5dcff0a 0 1px,transparent 1px 12px),
+    linear-gradient(128deg,hsl(var(--hue) 90% 60%/.16),hsl(calc(var(--hue) + 30) 95% 50%/.03)),#0a1021;
+  border:1px solid hsl(var(--hue) 70% 70%/.17);border-radius:7px;
+}
+.record-visual polyline{filter:drop-shadow(0 0 3px hsl(var(--hue) 85% 65%/.45))}
+.record-library .record-name strong{letter-spacing:.025em;font-size:15px;color:#eef4ff}
+.record-library .record-name small{color:#9aafcf;display:block;margin-top:4px;text-wrap:balance}
+.record-library .record-name strong{display:flex;align-items:center;gap:7px}
+.record-library .record-name strong span{overflow:hidden;text-overflow:ellipsis}
+.record-library .record-name strong i{font:500 10px/1.65 "Microsoft YaHei UI",sans-serif;letter-spacing:.06em;color:hsl(var(--hue) 92% 79%);border:1px solid hsl(var(--hue) 80% 74%/.21);border-radius:4px;padding:0 5px}
+.record-library article.is-playing strong{color:var(--mint)}
+@media(min-width:941px){
+  .record-library .records .record-name{min-width:178px}
+}
+.record-library .record-actions .record-play{color:var(--mint);background:#18313d;border-color:#2d5963}
+.record-library .record-actions .record-delete{background:transparent;border-color:transparent;color:#ff95af}
+.record-library .record-actions .record-delete:enabled:hover{background:#6f213645;color:#ffbbbb}
+.record-library .record-footer{background:#0d1426;border-color:#2a344f}
+.record-library .record-pager button[aria-current]{background:var(--mint);color:#0d2430;border-color:transparent}
+@media(max-width:1100px){
+  .catalog-index{display:none}
+  .perform-main .lyrics-lines .current::before,.perform-main .lyrics-lines .current::after{display:none}
+}
+@media(max-width:760px){
+  .top nav button{font-size:13px;white-space:nowrap;gap:5px}
+  .top nav .mode-icon{width:16px;height:16px}
+  .keyboard-range,.active-pitches{display:none}
+  .perform-main .instrument .keyboard{height:clamp(120px,17vh,165px)}
+  .perform-main .instrument .piano-spectrum{height:clamp(48px,8vh,84px)}
+  .perform-main .reader-tools{gap:9px}
+  .perform-main .instrument-bar{align-items:center}
+  .record-library .record-actions{justify-content:flex-start}
+  .record-library .record-actions button{font-size:12px;padding-inline:8px}
+}
+@media(prefers-reduced-motion:reduce){
+  .app button,.app summary,.record-library article{transition:none}
+}

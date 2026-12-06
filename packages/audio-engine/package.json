@@ -1,0 +1,13 @@
+{
+  "name": "@momo/audio-engine",
+  "private": true,
+  "type": "module",
+  "imports": {
+    "#instruments": "./instruments.ts",
+    "#vocal-profile": "./vocal-profile.ts"
+  },
+  "exports": "./index.ts",
+  "dependencies": {
+    "@momo/music-core": "workspace:*"
+  }
+}

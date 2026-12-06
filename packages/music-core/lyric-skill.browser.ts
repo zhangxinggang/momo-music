@@ -1,0 +1,12 @@
+import text from "../../.agents/skills/momo-lyrics/SKILL.md?raw";
+import hook from "../../.agents/skills/momo-hook/SKILL.md?raw";
+import review from "../../.agents/skills/momo-lyric-review/SKILL.md?raw";
+import prosody from "../../.agents/skills/momo-prosody/SKILL.md?raw";
+import title from "../../.agents/skills/momo-song-title/SKILL.md?raw";
+import duet from "../../.agents/skills/momo-lyrics/references/lyric-rules.md?raw";
+import rap from "../../.agents/skills/momo-lyrics/references/rhyme-library.md?raw";
+import story from "../../.agents/skills/momo-lyrics/references/storytelling.md?raw";
+import forms from "./vendor/yovoice/references/song-forms.md?raw";
+export const guides = { hook, review, prosody, title, duet, rap, story };
+export { forms };
+export default text;
