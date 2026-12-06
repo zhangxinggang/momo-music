@@ -1,0 +1,9 @@
+{
+  "name": "@momo/audio-engine",
+  "private": true,
+  "type": "module",
+  "exports": "./index.ts",
+  "dependencies": {
+    "@momo/music-core": "workspace:*"
+  }
+}

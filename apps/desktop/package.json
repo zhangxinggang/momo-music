@@ -1,0 +1,29 @@
+{
+  "name": "@momo/desktop",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --port 1420 --strictPort",
+    "build": "vue-tsc --noEmit && vite build",
+    "tauri": "tauri"
+  },
+  "dependencies": {
+    "@momo/audio-engine": "workspace:*",
+    "@momo/curve-editor": "workspace:*",
+    "@momo/music-core": "workspace:*",
+    "@tauri-apps/api": "^2.8.0",
+    "@tonejs/midi": "2.0.28",
+    "@vexflow-fonts/bravura": "1.0.2",
+    "midi-file": "1.2.4",
+    "vue": "^3.5.0",
+    "vue-stick-to-bottom": "1.0.1"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.8.0",
+    "@types/node": "^22.0.0",
+    "@vitejs/plugin-vue": "^5.2.4",
+    "typescript": "~5.8.3",
+    "vite": "^6.3.5",
+    "vue-tsc": "^3.0.0"
+  }
+}

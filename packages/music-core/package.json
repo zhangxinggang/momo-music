@@ -1,0 +1,16 @@
+{
+  "name": "@momo/music-core",
+  "private": true,
+  "type": "module",
+  "imports": { "#soulx-tones": "./soulx-tones.ts" },
+  "exports": {
+    ".": "./index.ts",
+    "./mood": "./mood.ts",
+    "./mood-curve": "./mood-curve.ts",
+    "./lyrics": "./lyrics.ts",
+    "./singing": "./singing.ts"
+  },
+  "dependencies": {
+    "pinyin-pro": "^3.29.5"
+  }
+}

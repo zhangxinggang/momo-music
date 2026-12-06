@@ -1,0 +1,16 @@
+{
+  "name": "momo-music",
+  "version": "1.0.0",
+  "private": true,
+  "packageManager": "pnpm@10.33.2",
+  "scripts": {
+    "start": "pnpm dev",
+    "dev": "pnpm harness:prepare && node scripts/desktop.mjs dev",
+    "dev:web": "pnpm --filter @momo/desktop dev",
+    "build": "pnpm --filter @momo/desktop build",
+    "harness:prepare": "python scripts/prepare-harness.py",
+    "singer:prepare": "powershell -NoProfile -File scripts/prepare-singer.ps1",
+    "build:exe": "pnpm harness:prepare && node scripts/desktop.mjs build",
+    "test": "node --experimental-strip-types --test packages/music-core/music.test.mjs"
+  }
+}
