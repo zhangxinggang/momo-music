@@ -2,15 +2,25 @@
   "name": "@momo/music-core",
   "private": true,
   "type": "module",
-  "imports": { "#soulx-tones": "./soulx-tones.ts" },
+  "imports": {
+    "#chart": "./chart-profile.ts",
+    "#soulx-tones": "./soulx-tones.ts"
+  },
   "exports": {
     ".": "./index.ts",
     "./mood": "./mood.ts",
     "./mood-curve": "./mood-curve.ts",
+    "./lyric-timing": "./lyric-timing.ts",
     "./lyrics": "./lyrics.ts",
+    "./lyric-score": "./lyric-score.ts",
+    "./pop": "./pop.ts",
+    "./arrangement": "./arrangement.ts",
+    "./voice-reference": "./voice-reference.ts",
     "./singing": "./singing.ts"
   },
   "dependencies": {
+    "@tonaljs/note": "^4.14.2",
+    "@tonaljs/scale": "^4.17.2",
     "pinyin-pro": "^3.29.5"
   }
 }

@@ -39,8 +39,10 @@ function presentHistory(turn: HistoryTurn, task: MusicTask): StudioTurn {
       if (body.trim()) return { prompt, state: "done", status: "歌词已生成", body };
     } else {
       try {
-        const { sections, interpretation } = parseModelResult(turn.reply, "sections");
-        if (sections.length && typeof interpretation === "string" && interpretation.trim())
+        const key = musicPromptData(turn.prompt)?.mode === "lyric-score" ? "phrases" : "sections";
+        const result = parseModelResult(turn.reply, key);
+        const interpretation = result.interpretation;
+        if (result[key].length && typeof interpretation === "string" && interpretation.trim())
           return { prompt, state: "done", status: "曲谱已生成", body: interpretation.trim() };
       } catch {
         const { notes } = parseModelResult(turn.reply, "notes");

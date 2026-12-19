@@ -1,3 +1,6 @@
+import type { PopSettings, PopProfile } from "./pop";
+import type { Arrangement, Band } from "./arrangement";
+
 export type Point = { beat: number; pitch: number };
 export type Stroke = { id: string; points: Point[] };
 export type Track = {
@@ -11,6 +14,8 @@ export type Note = Point & {
   id: string;
   track: string;
   length: number;
+  /** Fraction of the written duration actually played by an articulated instrument. */
+  instrumentGate?: number;
   velocity: number;
 };
 export type Word = { text: string; notes: string[] };
@@ -27,14 +32,21 @@ export type MoodInterval = {
 export type MoodDraft = {
   curve: MoodPoint[];
   scene: string;
+  lyricDraft?: string;
   durationSeconds: number;
   tempoMultiplier?: number;
+  style?: 'ballad' | 'pop' | 'dance';
+  gridMode?: 'practice' | 'production';
+  pop?: PopSettings;
+  band?: Band;
+  rhythmSection?: boolean;
   instrument: string;
   categories?: MoodCategory[];
   bands?: MoodBand[];
   snapshot?: {
+    pop?: PopProfile;
     interpretation: string; instrument: string; creativeIntent?: string;
-    scene?: string; timeline?: MoodInterval[]; inputSignature?: string;
+    scene?: string; timeline?: MoodInterval[]; inputSignature?: string; lyricSource?: string;
   };
 };
 export interface Work {
@@ -51,9 +63,12 @@ export interface Work {
   lyricPrompt: string;
   updated?: number;
   midi?: { lyrics: LyricCue[] };
+  lyricText?: string;
+  previousLyricWords?: Word[];
   scoreLyrics?: LyricCue[];
   sections?: ScoreSection[];
   mood?: MoodDraft;
+  arrangement?: Arrangement;
   vocal?: VocalTrack;
 }
 export type VocalTrack = { id: string; voiceName: string; durationMs: number };
@@ -100,7 +115,7 @@ export function pitchOf(name: string) {
         (m[2] === "#" ? 1 : m[2] === "b" ? -1 : 0)
     : NaN;
 }
-export function parseModelResult(raw: string, key: "notes" | "words" | "sections" | "lines") {
+export function parseModelResult(raw: string, key: "notes" | "words" | "sections" | "lines" | "phrases") {
   function candidate(text: string) {
     try {
       const result = JSON.parse(text);

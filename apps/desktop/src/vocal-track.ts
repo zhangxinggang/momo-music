@@ -1,8 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
 import { decodeVocal, type VocalPlayback } from "@momo/audio-engine";
 import { clamp, type Work } from "@momo/music-core";
+import { storageKey } from "./product";
 
-export const singerSettingsKey = "momo-music.singer-settings";
+export const singerSettingsKey = storageKey("singer-settings");
 export const singerDefaults = {
   voice: "female", steps: 8, guidance: 1.5, register: "original" as "auto" | "original" | "lower" | "higher" | "custom",
   precision: "auto" as "auto" | "q8" | "f16",
@@ -10,7 +11,7 @@ export const singerDefaults = {
   randomSeed: false, threads: 0, vocalLevel: 85, accompanimentLevel: 40,
 };
 export type SingerSettings = typeof singerDefaults;
-export type SingerVoice = { id: string; name: string; kind: "female" | "male" | "custom" };
+export type SingerVoice = { id: string; name: string; kind: "female" | "male" | "synthetic" | "custom" | "velvet" | "glass" | "diffsinger" };
 
 export function readSingerSettings(): SingerSettings {
   try {

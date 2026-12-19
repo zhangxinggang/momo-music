@@ -1,5 +1,6 @@
 import { writeMidi, type MidiEvent } from "midi-file";
 import { clamp, totalBeats, type LyricCue, type Work } from "@momo/music-core";
+import { parts, partNames } from "@momo/music-core/arrangement";
 import type { Sound } from "./scores";
 
 type LyricAnchor = { at: number; gap: number; notes: Sound[] };
@@ -7,7 +8,6 @@ type LyricAnchor = { at: number; gap: number; notes: Sound[] };
 export function parseLyrics(source: string, entries: LyricAnchor[], title?: string): LyricCue[] {
   const offset = Number(source.match(/\[offset:\s*([+-]?\d+)\]/i)?.[1] ?? 0) / 1000;
   const cues: LyricCue[] = [];
-  const plain: string[] = [];
   for (const line of source.split(/<br\s*\/?>|\r?\n/i)) {
     let text = line.trim();
     const times: number[] = [];
@@ -16,21 +16,9 @@ export function parseLyrics(source: string, entries: LyricAnchor[], title?: stri
     }
     text = text.replace(/^(?:\[[^\]]+\]\s*)+/, "").replace(/<\d+:\d{2}(?:[.:]\d+)?>/g, "").trim();
     if (!text) continue;
-    if (!times.length) plain.push(text);
     for (const at of times) cues.push({ at: Math.max(0, at + offset), text });
   }
-  if (cues.length) return cues.sort((a, b) => a.at - b.at);
-  const notes = entries.filter(entry => entry.notes.length);
-  if (title && plain.length > 1 && plain[0].startsWith(title)) plain.shift();
-  if (!notes.length || !plain.length) return [];
-  const phrases = notes.filter((entry, i) => i === 0 || entry.gap >= 24);
-  const anchors = phrases.length >= plain.length ? phrases : notes;
-  if (anchors.length >= plain.length) {
-    return plain.map((text, i) => ({ text, at: anchors[Math.floor(i * anchors.length / plain.length)].at }));
-  }
-  const start = notes[0].at;
-  const end = Math.max(...notes.at(-1)!.notes.map(note => note.beat + note.length));
-  return plain.map((text, i) => ({ text, at: start + (end - start) * i / plain.length }));
+  return cues.sort((a,b)=>a.at-b.at);
 }
 
 export async function readLyricFile(file: File) {
@@ -96,11 +84,35 @@ export function exportMidi(work: Work, lyrics: LyricCue[]) {
       }),
     ])];
   });
+  const band = work.mood?.band;
+  if (band && band.mode !== "off" && work.arrangement) {
+    const programs = { bass: 32, chords: band.harmony === "guitar" ? 25 : 0, strings: 48, drums: 0 };
+    for (const [i, part] of parts.entries()) {
+      const notes = work.arrangement.events.filter(n => n.part === part);
+      if (!notes.length) continue;
+      const channel = part === "drums" ? 9 : 10 + i;
+      const mix = band.mix[part];
+      tracks.push(deltaTrack([
+        { tick: 0, event: { type: "trackName", text: midiText(partNames[part]), deltaTime: 0 } },
+        { tick: 0, event: { type: "programChange", channel, programNumber: programs[part], deltaTime: 0 } },
+        { tick: 0, event: { type: "controller", channel, controllerType: 7, value: Math.round(mix.level * 1.27), deltaTime: 0 } },
+        { tick: 0, event: { type: "controller", channel, controllerType: 10, value: Math.round((mix.pan + 100) * .635), deltaTime: 0 } },
+        ...notes.flatMap(n => {
+          const tick = Math.round(n.beat * ppq);
+          const off = Math.max(tick + 1, Math.round((n.beat + n.length) * ppq));
+          return [
+            { tick, event: { type: "noteOn" as const, channel, noteNumber: n.pitch, velocity: Math.max(1, Math.round(n.velocity * 127)), deltaTime: 0 } },
+            { tick: off, event: { type: "noteOff" as const, channel, noteNumber: n.pitch, velocity: 0, deltaTime: 0 } },
+          ];
+        }),
+      ], Math.round(totalBeats(work) * ppq)));
+    }
+  }
   return Uint8Array.from(writeMidi({ header: { format: 1, ticksPerBeat: ppq, numTracks: tracks.length + 1 }, tracks: [meta, ...tracks] }));
 }
 
-export function downloadScoreFile(data: BlobPart, title: string, extension: "mid" | "lrc") {
-  const type = extension === "mid" ? "audio/midi" : "text/plain;charset=utf-8";
+export function downloadScoreFile(data: BlobPart, title: string, extension: "mid" | "lrc" | "musicxml") {
+  const type = extension === "mid" ? "audio/midi" : extension==="musicxml" ? "application/vnd.recordare.musicxml+xml" : "text/plain;charset=utf-8";
   const url = URL.createObjectURL(new Blob([data], { type }));
   const link = document.createElement("a");
   link.href = url;

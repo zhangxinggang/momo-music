@@ -63,6 +63,16 @@ export function moodBandPlacement(bands: readonly MoodBand[], categoryId: string
   if (position !== undefined) return { categoryId, low: position, high: Math.min(1, position + span) };
 }
 
+export function reorderMoodBands(bands: readonly MoodBand[], categoryId: string, targetId: string) {
+  const slots = [...bands].sort((a, b) => b.low - a.low);
+  const order = slots.map(band => band.categoryId);
+  const from = order.indexOf(categoryId), to = order.indexOf(targetId);
+  if (from < 0 || to < 0 || from === to) return;
+  order.splice(from, 1);
+  order.splice(to, 0, categoryId);
+  return slots.map((slot, index) => ({ ...slot, categoryId: order[index] }));
+}
+
 export function moodTimeline(input: CurveInput): MoodInterval[] {
   const names = new Map((input.categories ?? defaultMoodCategories).map(category => [category.id, category.name]));
   const bands = (input.bands ?? []).filter(band => names.has(band.categoryId));
@@ -104,6 +114,8 @@ export function moodInputSignature(draft: MoodDraft) {
   const names = new Map((draft.categories ?? defaultMoodCategories).map(category => [category.id, category.name]));
   return JSON.stringify([draft.curve, (draft.bands ?? []).toSorted((a, b) => a.low - b.low)
     .map(band => [band.low, band.high, names.get(band.categoryId)]), draft.scene, draft.durationSeconds, draft.instrument,
+    ...(draft.pop?.strength ? [draft.pop.strength, draft.pop.seed] : []),
+    ...(draft.style ? [draft.style] : []), ...(draft.gridMode ? [draft.gridMode] : []),
     ...(draft.tempoMultiplier && draft.tempoMultiplier !== 1 ? [draft.tempoMultiplier] : [])]);
 }
 

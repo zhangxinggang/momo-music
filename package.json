@@ -9,8 +9,10 @@
     "dev:web": "pnpm --filter @momo/desktop dev",
     "build": "pnpm --filter @momo/desktop build",
     "harness:prepare": "python scripts/prepare-harness.py",
+    "pop:profile": "python scripts/pop-profile.py",
+    "voice:prepare": "python scripts/prepare-voice-analysis.py",
     "singer:prepare": "powershell -NoProfile -File scripts/prepare-singer.ps1",
     "build:exe": "pnpm harness:prepare && node scripts/desktop.mjs build",
-    "test": "node --experimental-strip-types --test packages/music-core/music.test.mjs"
+    "test": "node --experimental-strip-types --test packages/music-core/music.test.mjs packages/music-core/production.test.mjs packages/audio-engine/playback.test.mjs"
   }
 }

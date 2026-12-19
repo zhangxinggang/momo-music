@@ -3,7 +3,7 @@ import { computed, ref } from "vue";
 import { seconds, type Work } from "@momo/music-core";
 import { clockLabel } from "@momo/music-core/mood";
 import { instruments, resolveInstrument } from "@momo/audio-engine";
-import { readWorkLyricLines, readWorkScore } from "./manual-notation";
+import { readWorkLyrics, readWorkLyricLines, readWorkScore } from "./manual-notation";
 import ManualScore from "./ManualScore.vue";
 
 const props = defineProps<{
@@ -16,9 +16,10 @@ const emit = defineEmits<{
 }>();
 const reader = ref<InstanceType<typeof ManualScore>>();
 const entries = computed(() => readWorkScore(props.work));
+const units=computed(()=>props.work.words.length ? readWorkLyrics(props.work) : []);
 const lyrics = computed(() => readWorkLyricLines(props.work));
 const snapshot = computed(() => props.work.mood?.snapshot);
-const instrument = computed(() => instruments.find(item => item.id === resolveInstrument(snapshot.value?.instrument))!.name);
+const instrument = computed(() => instruments.find(item => item.id === resolveInstrument(props.work.mood?.instrument))!.name);
 const duration = computed(() => seconds(props.work));
 const position = computed(() => props.finished ? duration.value
   : Math.min(duration.value, Math.max(0, props.time ?? reader.value?.playbackStart() ?? 0)));
@@ -36,14 +37,15 @@ const playbackStart = () => props.finished ? 0 : reader.value?.playbackStart() ?
       <div class="snapshot-head">
         <p class="snapshot-details">{{ instrument }} <span>{{ +work.bpm.toFixed(1) }} BPM</span> <span>{{ work.key }}</span>
           <span v-if="choruses">副歌 {{ choruses }} 次</span>
+          <span v-if="work.arrangement">{{work.mood?.band?.mode === 'rhythm' ? '鼓与贝斯' : '流行乐队'}} · {{work.arrangement.chords[Math.floor(position * work.bpm / 240)] ?? work.arrangement.chords.at(-1)}}</span>
         </p>
         <p v-if="snapshot" class="interpretation">{{ snapshot.interpretation }}</p>
-        <p v-if="stale" class="snapshot-stale">心情曲线或区间已修改，可重新生成。</p>
+        <p v-if="stale" class="snapshot-stale">创作内容已修改，可重新生成。</p>
       </div>
       <div class="snapshot-score" :class="{ 'has-lyrics': lyrics.length }" :inert="disabled">
         <ManualScore ref="reader" :entries="entries" :time="time" :title="work.title"
-          :show-keys="false" :lyrics="lyrics" :show-lyrics="!!lyrics.length"
-          @stop="emit('stop')" @audition="emit('audition', $event)" />
+          :show-keys="false" :lyrics="lyrics" :units="units" :show-lyrics="!!lyrics.length"
+          @stop="time !== null && emit('stop')" @audition="emit('audition', $event)" />
       </div>
       <div class="snapshot-transport">
         <div class="snapshot-controls">

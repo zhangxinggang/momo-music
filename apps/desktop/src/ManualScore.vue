@@ -19,6 +19,9 @@ const props = defineProps<{
   showKeys: boolean;
   title: string;
   showLyrics: boolean;
+  units?: {at:number;text:string}[];
+  plainText?: string;
+  fitHeight?: boolean;
   lyrics: { at: number; text: string }[];
 }>();
 const emit = defineEmits<{ audition: [pitch: number]; stop: [] }>();
@@ -51,18 +54,15 @@ const nextNote = computed(() => {
 });
 const lyricTime = computed(() => props.time ?? current.value?.at ?? 0);
 const lyricIndex = computed(() => {
-  return props.lyrics.length ? indexAt(props.lyrics, lyricTime.value, "at") : -1;
+  return props.lyrics.length && lyricTime.value >= props.lyrics[0].at ? indexAt(props.lyrics, lyricTime.value, "at") : -1;
 });
 const lyricRows = computed(() => [-1, 0, 1].map(offset => ({
   offset, text: props.lyrics[lyricIndex.value + offset]?.text ?? "",
 })));
-const lyricProgress = computed(() => {
-  const start = props.lyrics[lyricIndex.value]?.at;
-  if (start === undefined) return 0;
-  const last = props.entries.at(-1);
-  const end = props.lyrics[lyricIndex.value + 1]?.at ??
-    (last ? Math.max(...last.notes.map(n => n.beat + n.length), last.at + 0.1) : start + 1);
-  return Math.min(1, Math.max(0, (lyricTime.value - start) / Math.max(0.1, end - start)));
+const currentUnits = computed(() => {
+  const line=props.lyrics[lyricIndex.value]; if(!line || !props.units) return [];
+  const end=props.lyrics[lyricIndex.value+1]?.at ?? Infinity;
+  return props.units.filter(u=>u.at>=line.at && u.at<end);
 });
 const chord = new Set<number>();
 function center(i: number) {
@@ -201,6 +201,7 @@ onBeforeUnmount(() => observer?.disconnect());
           :viewBox="`0 ${sheet.top} ${width} ${height}`"
           :width="width"
           :height="height"
+          :preserveAspectRatio="fitHeight ? 'none' : undefined"
           role="group"
           :aria-label="title"
         >
@@ -283,10 +284,10 @@ onBeforeUnmount(() => observer?.disconnect());
   <div v-if="showLyrics" class="score-lyrics">
     <div v-if="lyrics.length" class="lyrics-window lyrics-lines" role="region" aria-label="随谱歌词">
       <p v-for="row in lyricRows" :key="row.offset" :class="{ current: row.offset === 0 }"
-        :style="{ '--lyric-progress': lyricProgress }">{{ row.text }}</p>
+        ><template v-if="row.offset === 0 && currentUnits.length"><span v-for="(unit,i) in currentUnits" :key="i" :style="{color: unit.at <= lyricTime ? 'var(--mint)' : '#e8edf6'}">{{unit.text}}</span></template><template v-else>{{ row.text }}</template></p>
     </div>
     <div v-else class="lyrics-empty">
-      <span>此版本暂无歌词</span>
+      <pre v-if="plainText" style="white-space:pre-wrap;max-height:6rem;overflow:auto">{{ plainText }}</pre><span v-else>此版本暂无歌词</span>
     </div>
   </div>
 </template>
@@ -402,12 +403,9 @@ onBeforeUnmount(() => observer?.disconnect());
 .lyrics-lines p:first-child { align-self: end; }
 .lyrics-lines p:last-child { align-self: start; }
 .lyrics-lines .current {
-  --sung: calc(var(--lyric-progress) * 100%);
   font-size: clamp(19px, 2.45vw, 30px);
   font-weight: 680;
-  color: transparent;
-  background: linear-gradient(90deg, var(--mint) var(--sung), #e8edf6 var(--sung));
-  background-clip: text;
+  color: #e8edf6;
 }
 .lyrics-empty {
   grid-column: 1 / -1;

@@ -1,0 +1,15 @@
+[
+  {
+    "index": "demo",
+    "language": "Mandarin",
+    "time": [
+      0,
+      8000
+    ],
+    "text": "你 把 音 量 开 大 一 点 <SP> 我 想 再 听 一 遍",
+    "phoneme": "zh_ni3 zh_ba3 zh_yin1 zh_liang4 zh_kai1 zh_da4 zh_yi1 zh_dian3 <SP> zh_wo3 zh_xiang3 zh_zai4 zh_ting1 zh_yi1 zh_bian4",
+    "note_pitch": "60 62 64 62 65 64 62 64 0 60 62 64 67 65 64",
+    "duration": ".5 .25 .5 .75 .25 .5 .25 1 .5 .5 .5 .25 .75 .5 1",
+    "note_type": "2 2 2 2 2 2 2 2 1 2 2 2 2 2 2"
+  }
+]

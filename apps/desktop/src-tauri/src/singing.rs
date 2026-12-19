@@ -30,8 +30,15 @@ pub struct SingingVoice {
 }
 
 #[derive(Deserialize)]
+struct PreviewReference {
+    wav: Vec<u8>,
+    metadata: String,
+}
+
+#[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SingingOptions {
+    preview: Option<PreviewReference>,
     voice: String,
     #[serde(default)]
     precision: Option<String>,
@@ -45,12 +52,14 @@ pub struct SingingOptions {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VocalTrack {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    preview_audio: Option<Vec<u8>>,
     id: String,
     voice_name: String,
     duration_ms: u32,
 }
 
-const BUILTIN_VOICES: [(&str, &str, &[u8], &[u8]); 2] = [
+const BUILTIN_VOICES: [(&str, &str, &[u8], &[u8]); 9] = [
     (
         "female",
         "清亮女声",
@@ -63,6 +72,48 @@ const BUILTIN_VOICES: [(&str, &str, &[u8], &[u8]); 2] = [
         include_bytes!("../assets/singing/male.wav"),
         include_bytes!("../assets/singing/male.json"),
     ),
+    (
+        "velvet",
+        "暖绒 · 合成音色",
+        include_bytes!("../assets/singing/velvet.wav"),
+        include_bytes!("../assets/singing/velvet.json"),
+    ),
+    (
+        "glass",
+        "透亮 · 合成音色",
+        include_bytes!("../assets/singing/glass.wav"),
+        include_bytes!("../assets/singing/glass.json"),
+    ),
+    (
+        "honey",
+        "蜜糖女声",
+        include_bytes!("../assets/singing/honey.wav"),
+        include_bytes!("../assets/singing/honey.json"),
+    ),
+    (
+        "mist",
+        "空灵女声",
+        include_bytes!("../assets/singing/mist.wav"),
+        include_bytes!("../assets/singing/mist.json"),
+    ),
+    (
+        "amber",
+        "微醺女声",
+        include_bytes!("../assets/singing/amber.wav"),
+        include_bytes!("../assets/singing/amber.json"),
+    ),
+    (
+        "youth",
+        "少年男声",
+        include_bytes!("../assets/singing/youth.wav"),
+        include_bytes!("../assets/singing/youth.json"),
+    ),
+    (
+        "husk",
+        "烟嗓男声",
+        include_bytes!("../assets/singing/husk.wav"),
+        include_bytes!("../assets/singing/husk.json"),
+    ),
 ];
 
 fn singing_dir(app: &tauri::AppHandle) -> Result<PathBuf> {
@@ -71,6 +122,18 @@ fn singing_dir(app: &tauri::AppHandle) -> Result<PathBuf> {
         .app_local_data_dir()
         .map_err(err)?
         .join("singing"))
+}
+
+const QIXUAN_RENDERER: &str = include_str!("../../../../scripts/qixuan-singer.py");
+const QIXUAN_NAME: &str = "绮萱 · DiffSinger";
+const QIXUAN_BANK: &str = "models/Qixuan_v2.7.0_DiffSinger_OpenUtau";
+const QIXUAN_VOCODER: &str = "models/pc_nsf_hifigan_44.1k_hop512_128bin_2025.02.onnx";
+
+fn qixuan_ready(dir: &Path) -> bool {
+    dir.join("ready.json").is_file()
+        && dir.join("venv/Scripts/python.exe").is_file()
+        && dir.join(QIXUAN_BANK).join("dsconfig.yaml").is_file()
+        && dir.join(QIXUAN_VOCODER).is_file()
 }
 
 fn has_voice(path: &Path) -> bool {
@@ -85,11 +148,22 @@ pub fn list_singing_voices(app: tauri::AppHandle) -> Result<Vec<SingingVoice>> {
         .map(|(id, name, _, _)| SingingVoice {
             id: (*id).into(),
             name: (*name).into(),
-            kind: id,
+            kind: match *id {
+                "female" | "male" => id,
+                _ => "synthetic",
+            },
         })
         .collect();
+    if qixuan_ready(&dir.join("qixuan")) {
+        voices.push(SingingVoice {
+            id: "qixuan".into(),
+            name: QIXUAN_NAME.into(),
+            kind: "diffsinger",
+        });
+    }
     if has_voice(&dir)
-        && fs::read(dir.join("reference.wav")).ok().as_deref() != Some(BUILTIN_VOICES[0].2)
+        && fs::read(dir.join("reference.wav")).ok().as_deref()
+            != Some(include_bytes!("../assets/singing/female.wav").as_slice())
     {
         voices.push(SingingVoice {
             id: "default".into(),
@@ -161,6 +235,21 @@ pub fn import_singing_voice(
     })
 }
 
+#[tauri::command]
+pub fn delete_singing_voice(app: tauri::AppHandle, id: String) -> Result<()> {
+    let voice = Uuid::parse_str(&id).map_err(|_| "只能删除已导入的本机音色。")?;
+    let dir = singing_dir(&app)?.join("voices").join(voice.to_string());
+    if !has_voice(&dir) || dir.is_symlink() {
+        return Err("找不到本机音色。".into());
+    }
+    // Never touch finished takes or unrelated files in the voice directory.
+    for name in ["reference.wav", "reference.json", "name.txt"] {
+        fs::remove_file(dir.join(name)).map_err(err)?;
+    }
+    let _ = fs::remove_dir(dir);
+    Ok(())
+}
+
 fn is_wav(bytes: &[u8]) -> bool {
     bytes.len() > 44 && bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WAVE"
 }
@@ -208,11 +297,13 @@ fn pad_score_wave(wav: &mut Vec<u8>, duration_ms: u32, rests: &[(u64, u64)]) -> 
     wav[4..8].copy_from_slice(&((36 + pcm_size) as u32).to_le_bytes());
     wav[40..44].copy_from_slice(&(pcm_size as u32).to_le_bytes());
     let block = usize::from(block);
-    let ramp = (rate * 35 / 1000) as usize;
+    // Keep short acoustic breaths untouched. Only silence the middle of a
+    // substantial written rest, leaving room for the release and next onset.
+    let ramp = (rate * 65 / 1000) as usize;
     for &(start, end) in rests {
         let first = (start * u64::from(rate) / 1000) as usize;
         let last = ((end * u64::from(rate) / 1000) as usize).min(pcm_size / block);
-        if last <= first || end - start < 120 {
+        if last <= first || end - start < 350 {
             continue;
         }
         for (index, frame) in wav[44 + first * block..44 + last * block]
@@ -230,6 +321,64 @@ fn pad_score_wave(wav: &mut Vec<u8>, duration_ms: u32, rests: &[(u64, u64)]) -> 
     Ok(())
 }
 
+// Offline, zero-lookahead mastering. Smooth the gain across syllables, preserving
+// the original PCM frame count and both channels' relative levels.
+fn clean_singing(wav: &mut [u8], segments: &[Value]) {
+    let rate = u32::from_le_bytes(wav[24..28].try_into().unwrap()) as f32;
+    let block = u16::from_le_bytes(wav[32..34].try_into().unwrap()) as usize;
+    let mut previous = [0.0f32; 2];
+    let mut bass = previous;
+    let mut body = previous;
+    let pole = (-std::f32::consts::TAU * 58.0 / rate).exp();
+    let low = (-std::f32::consts::TAU * 4100.0 / rate).exp();
+    let mut power = 0.0f32;
+    let mut brightness = 0.0f32;
+    let attack = 1.0 - (-1.0 / (rate * 0.003)).exp();
+    let decay = 1.0 - (-1.0 / (rate * 0.09)).exp();
+    let to_frame = |ms: u64| (ms * rate as u64 / 1000) as usize;
+    let ranges: Vec<_> = segments.iter().enumerate().map(|(i, s)| {
+        let start = to_frame(s["time"][0].as_u64().unwrap());
+        let end = to_frame(s["time"][1].as_u64().unwrap());
+        let fade = if i + 1 == segments.len() { to_frame(135) } else { to_frame(12) };
+        (start, end, fade.min((end - start) / 3).max(1))
+    }).collect();
+    let mut current = 0;
+    for (i, frame) in wav[44..].chunks_exact_mut(block).enumerate() {
+        while current < ranges.len() && i >= ranges[current].1 { current += 1; }
+        if current >= ranges.len() || i < ranges[current].0 {
+            frame.fill(0);
+            continue;
+        }
+        let (start, end, fade) = ranges[current];
+        if i == start {
+            previous.fill(0.0);
+            bass.fill(0.0);
+            body.fill(0.0);
+        }
+        let edge = ((i-start) as f32 / (rate * 0.006)).min((end-i-1) as f32 / fade as f32).min(1.0);
+        let mut full = 0.0f32;
+        let mut hiss = 0.0f32;
+        for (c, sample) in frame.chunks_exact(2).enumerate() {
+            let x = i16::from_le_bytes([sample[0], sample[1]]) as f32 / 32768.0;
+            bass[c] = pole * (bass[c] + x - previous[c]);
+            previous[c] = x;
+            body[c] = low * body[c] + (1.0-low) * bass[c];
+            full = full.max(bass[c].powi(2));
+            hiss = hiss.max((bass[c]-body[c]).powi(2));
+        }
+        power += (full-power) * if full > power { attack } else { decay };
+        brightness += (hiss-brightness) * if hiss > brightness { attack } else { decay };
+        // A soft expander below -45 dBFS and a dynamic shelf for strong sibilants.
+        let quiet = 0.22 + 0.78 * (power / 0.000032).min(1.0);
+        let deess = 0.08 + 0.43 * ((brightness / (power+0.000001) - 0.12) * 4.0).clamp(0.0,1.0);
+        let gain = edge * quiet * 32767.0;
+        for (c, sample) in frame.chunks_exact_mut(2).enumerate() {
+            let y = bass[c] + deess * (body[c]-bass[c]);
+            sample.copy_from_slice(&((y * gain).round() as i16).to_le_bytes());
+        }
+    }
+}
+
 fn score_rests(segment: &Value, start: u64, end: u64) -> Result<Vec<(u64, u64)>> {
     let phones = segment["phoneme"].as_str().ok_or("乐句缺少音节。")?;
     let durations = segment["duration"].as_str().ok_or("乐句缺少音节时长。")?;
@@ -244,7 +393,7 @@ fn score_rests(segment: &Value, start: u64, end: u64) -> Result<Vec<(u64, u64)>>
             .ok_or("乐句的音节时长无效。")?;
         let first = elapsed.round() as u64;
         elapsed += duration * 1000.0;
-        if phone == "<SP>" || phone == "<AP>" {
+        if phone == "<SP>" {
             rests.push((first.min(end), (elapsed.round() as u64).min(end)));
         }
     }
@@ -339,9 +488,21 @@ pub async fn render_singing(
     progress: Channel<Value>,
 ) -> Result<VocalTrack> {
     let dir = singing_dir(&app)?;
-    let engine = dir.join("audiocpp_cli.exe");
+    let qixuan = options.voice == "qixuan";
+    let bank = dir.join("qixuan");
+    if qixuan && !qixuan_ready(&bank) {
+        return Err("请先用 python scripts/prepare-qixuan.py 准备绮萱声库。".into());
+    }
+    let engine = if qixuan {
+        bank.join("venv/Scripts/python.exe")
+    } else {
+        dir.join("audiocpp_cli.exe")
+    };
     let f16 = dir.join("soulx-singer-f16.gguf");
-    let model = match options.precision.as_deref().unwrap_or("auto") {
+    let model = if qixuan {
+        bank.join("ready.json")
+    } else {
+        match options.precision.as_deref().unwrap_or("auto") {
         "auto" if f16.is_file() => f16,
         "auto" | "q8" => dir.join("soulx-singer-q8_0.gguf"),
         "f16" if f16.is_file() => f16,
@@ -350,11 +511,24 @@ pub async fn render_singing(
                 .into(),
         ),
         _ => return Err("未知的歌声模型精度。".into()),
+    }
     };
     let builtin = BUILTIN_VOICES
         .iter()
         .find(|(id, _, _, _)| *id == options.voice);
-    let voice_dir = if builtin.is_some() || options.voice == "default" {
+    let preview = if let Some(data) = &options.preview {
+        if options.voice != "preview" || data.wav.len() > 1_440_044 || !is_wav(&data.wav)
+            || data.metadata.len() > 1_000_000 || duration_ms > 30000 {
+            return Err("试唱参考片段无效或过长。".into());
+        }
+        let tmp = tempfile::tempdir_in(&dir).map_err(err)?;
+        fs::write(tmp.path().join("reference.wav"), &data.wav).map_err(err)?;
+        fs::write(tmp.path().join("reference.json"), &data.metadata).map_err(err)?;
+        Some(tmp)
+    } else { None };
+    let voice_dir = if let Some(temp) = &preview {
+        temp.path().to_path_buf()
+    } else if qixuan || builtin.is_some() || options.voice == "default" {
         dir.clone()
     } else {
         let id = Uuid::parse_str(&options.voice).map_err(|_| "所选音色无效。")?;
@@ -363,7 +537,7 @@ pub async fn render_singing(
     if !engine.is_file() || !model.is_file() {
         return Err("请先准备本地歌声引擎。开发目录运行 pnpm singer:prepare。".into());
     }
-    if builtin.is_none() && !has_voice(&voice_dir) {
+    if !qixuan && builtin.is_none() && !has_voice(&voice_dir) {
         return Err("请为本地歌声引擎添加 reference.wav 与对应的 reference.json。".into());
     }
     if !(1000..=600_000).contains(&duration_ms) || segments.is_empty() || segments.len() > 600 {
@@ -391,7 +565,7 @@ pub async fn render_singing(
 
     let score = serde_json::to_vec(&segments).map_err(err)?;
     let mut hash = DefaultHasher::new();
-    "soulx-work-take-v2".hash(&mut hash);
+    "soulx-work-take-v4-clean".hash(&mut hash);
     score.hash(&mut hash);
     (
         options.steps,
@@ -405,8 +579,7 @@ pub async fn render_singing(
     let voice = voice_dir.join("reference.wav");
     let reference = voice_dir.join("reference.json");
     for path in [&engine, &model].into_iter().chain(
-        builtin
-            .is_none()
+        (!qixuan && builtin.is_none())
             .then_some([&voice, &reference])
             .into_iter()
             .flatten(),
@@ -415,7 +588,12 @@ pub async fn render_singing(
         let info = fs::metadata(path).map_err(err)?;
         (info.len(), info.modified().ok()).hash(&mut hash);
     }
-    let voice_name = if let Some((id, name, wav, json)) = builtin {
+    let voice_name = if preview.is_some() {
+        "音色预览".into()
+    } else if qixuan {
+        QIXUAN_RENDERER.hash(&mut hash);
+        QIXUAN_NAME.into()
+    } else if let Some((id, name, wav, json)) = builtin {
         (id, wav, json).hash(&mut hash);
         (*name).into()
     } else if options.voice == "default" {
@@ -423,12 +601,13 @@ pub async fn render_singing(
     } else {
         fs::read_to_string(voice_dir.join("name.txt")).map_err(err)?
     };
-    let track = VocalTrack {
+    let mut track = VocalTrack {
+        preview_audio: None,
         id: format!("{:016x}", hash.finish()),
         voice_name,
         duration_ms,
     };
-    let takes = takes_dir(&app, &work_id)?;
+    let takes = if let Some(temp) = &preview { temp.path().to_path_buf() } else { takes_dir(&app, &work_id)? };
     fs::create_dir_all(&takes).map_err(err)?;
     let destination = takes.join(format!("{}.wav", track.id));
     if destination.is_file() {
@@ -441,18 +620,6 @@ pub async fn render_singing(
     let target = scratch.path().join("score.json");
     let rendered = scratch.path().join("vocals.wav");
     fs::write(&target, score).map_err(err)?;
-    let (wav, metadata) = if let Some((_, _, wav, json)) = builtin {
-        reference_on_segment(wav, json)?
-    } else {
-        reference_on_segment(
-            &fs::read(voice).map_err(err)?,
-            &fs::read(reference).map_err(err)?,
-        )?
-    };
-    let voice = scratch.path().join("reference.wav");
-    let reference = scratch.path().join("reference.json");
-    fs::write(&voice, wav).map_err(err)?;
-    fs::write(&reference, metadata).map_err(err)?;
     let (cancel, mut cancelled) = watch::channel(false);
     {
         let mut active = job.0.lock().map_err(err)?;
@@ -463,38 +630,78 @@ pub async fn render_singing(
     }
     let operation = async {
         let mut command = Command::new(engine);
-        if options.threads > 0 {
-            command.arg("--threads").arg(options.threads.to_string());
+        if qixuan {
+            let script = scratch.path().join("qixuan-singer.py");
+            fs::write(&script, QIXUAN_RENDERER).map_err(err)?;
+            command
+                .arg("-I")
+                .arg("-u")
+                .arg(script)
+                .arg("--bank")
+                .arg(bank.join(QIXUAN_BANK))
+                .arg("--vocoder")
+                .arg(bank.join(QIXUAN_VOCODER))
+                .arg("--score")
+                .arg(&target)
+                .arg("--out")
+                .arg(&rendered)
+                .arg("--duration-ms")
+                .arg(duration_ms.to_string())
+                .arg("--steps")
+                .arg(options.steps.to_string())
+                .arg("--threads")
+                .arg(options.threads.to_string())
+                .arg("--seed")
+                .arg(options.seed.to_string())
+                .arg("--pitch-shift")
+                .arg(options.pitch_shift.to_string());
+        } else {
+            let (wav, metadata) = if let Some((_, _, wav, json)) = builtin {
+                reference_on_segment(wav, json)?
+            } else {
+                reference_on_segment(
+                    &fs::read(voice).map_err(err)?,
+                    &fs::read(reference).map_err(err)?,
+                )?
+            };
+            let voice = scratch.path().join("reference.wav");
+            let reference = scratch.path().join("reference.json");
+            fs::write(&voice, wav).map_err(err)?;
+            fs::write(&reference, metadata).map_err(err)?;
+            if options.threads > 0 {
+                command.arg("--threads").arg(options.threads.to_string());
+            }
+            command
+                .current_dir(&dir)
+                .args([
+                    "--task",
+                    "gen",
+                    "--family",
+                    "soulx_singer",
+                    "--backend",
+                    "cpu",
+                ])
+                .arg("--model")
+                .arg(model)
+                .arg("--voice-ref")
+                .arg(voice)
+                .arg("--request-option")
+                .arg(format!("reference_metadata_file={}", reference.display()))
+                .arg("--request-option")
+                .arg(format!("target_metadata_file={}", target.display()))
+                .args(["--request-option", "control=score", "--log"])
+                .arg("--request-option")
+                .arg(format!("num_steps={}", options.steps))
+                .arg("--request-option")
+                .arg(format!("guidance_scale={}", options.guidance))
+                .arg("--request-option")
+                .arg(format!("pitch_shift={}", options.pitch_shift))
+                .arg("--request-option")
+                .arg(format!("seed={}", options.seed))
+                .arg("--out")
+                .arg(&rendered);
         }
         command
-            .current_dir(&dir)
-            .args([
-                "--task",
-                "gen",
-                "--family",
-                "soulx_singer",
-                "--backend",
-                "cpu",
-            ])
-            .arg("--model")
-            .arg(model)
-            .arg("--voice-ref")
-            .arg(voice)
-            .arg("--request-option")
-            .arg(format!("reference_metadata_file={}", reference.display()))
-            .arg("--request-option")
-            .arg(format!("target_metadata_file={}", target.display()))
-            .args(["--request-option", "control=score", "--log"])
-            .arg("--request-option")
-            .arg(format!("num_steps={}", options.steps))
-            .arg("--request-option")
-            .arg(format!("guidance_scale={}", options.guidance))
-            .arg("--request-option")
-            .arg(format!("pitch_shift={}", options.pitch_shift))
-            .arg("--request-option")
-            .arg(format!("seed={}", options.seed))
-            .arg("--out")
-            .arg(&rendered)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -512,7 +719,7 @@ pub async fn render_singing(
         while logs_open || errors_open {
             tokio::select! {
                 line = logs.next_line(), if logs_open => match line.map_err(err)? {
-                    Some(line) if line.contains("soulx_singer.dit.sequence.compute_ms") => {
+                    Some(line) if line == "momo.phrase.complete" || line.contains("soulx_singer.dit.sequence.compute_ms") => {
                         completed = (completed + 1).min(segments.len());
                         let _ = progress.send(json!({"completed":completed,"total":segments.len()}));
                     }
@@ -520,7 +727,7 @@ pub async fn render_singing(
                     None => logs_open = false,
                 },
                 line = errors.next_line(), if errors_open => match line.map_err(err)? {
-                    Some(line) if line.contains("soulx_singer.dit.sequence.compute_ms") => {
+                    Some(line) if line == "momo.phrase.complete" || line.contains("soulx_singer.dit.sequence.compute_ms") => {
                         completed = (completed + 1).min(segments.len());
                         let _ = progress.send(json!({"completed":completed,"total":segments.len()}));
                     }
@@ -539,6 +746,11 @@ pub async fn render_singing(
         }
         let mut wav = fs::read(&rendered).map_err(err)?;
         pad_score_wave(&mut wav, duration_ms, &rests)?;
+        clean_singing(&mut wav, &segments);
+        if preview.is_some() {
+            track.preview_audio = Some(wav);
+            return Ok(track);
+        }
         fs::write(&rendered, &wav).map_err(err)?;
         if completed < segments.len() {
             let _ = progress.send(json!({"completed":segments.len(),"total":segments.len()}));
@@ -580,6 +792,18 @@ mod tests {
     }
 
     #[test]
+    fn leaves_short_gaps_and_aspirations_to_the_singer() {
+        let segment = json!({"phoneme":"zh_wo3 <SP> zh_lai2 <AP> zh_le5","duration":"0.200 0.200 0.200 0.400 0.200"});
+        let rests = score_rests(&segment, 0, 1200).unwrap();
+        assert_eq!(rests, vec![(200, 400)]);
+        let (_, _, reference, metadata) = BUILTIN_VOICES[0];
+        let (reference, _) = reference_on_segment(reference, metadata).unwrap();
+        let mut wav = reference[..44].to_vec();
+        wav.extend(std::iter::repeat_n([0, 32], 28_800).flatten());
+        pad_score_wave(&mut wav, 1200, &rests).unwrap();
+        assert!(wav[44..].chunks_exact(2).all(|s| s == [0, 32]));
+    }
+    #[test]
     fn silence_tapers_only_inside_annotated_rests() {
         let (_, _, reference, metadata) = BUILTIN_VOICES[0];
         let (reference, _) = reference_on_segment(reference, metadata).unwrap();
@@ -593,5 +817,33 @@ mod tests {
         assert_eq!((sample(199), sample(400), sample(600)), (8192, 0, 8192));
         assert!(sample(220) > 0 && sample(220) < 8192);
         assert!(score_rests(&segment, 0, 9999).is_err());
+    }
+
+    #[test]
+    fn presets_have_usable_audio_and_metadata() {
+        for (_, _, wav, meta) in BUILTIN_VOICES {
+            let (wav, _) = reference_on_segment(wav, meta).unwrap();
+            assert!(wav.len() > 96044);
+        }
+    }
+
+    #[test]
+    fn mastering_preserves_clock_and_fades_into_instrumental_gaps() {
+        let (_, _, audio, metadata) = BUILTIN_VOICES[0];
+        let (mut wav, _) = reference_on_segment(audio, metadata).unwrap();
+        pad_score_wave(&mut wav, 1000, &[]).unwrap();
+        for (i, frame) in wav[44..].chunks_exact_mut(2).enumerate() {
+            let amp = 8000.0 * (i as f32 * 0.11).sin() + 1200.0;
+            frame.copy_from_slice(&(amp as i16).to_le_bytes());
+        }
+        let header = wav[..44].to_vec();
+        clean_singing(&mut wav, &[json!({"time":[100,400]}),json!({"time":[600,1000]})]);
+        assert_eq!(header, wav[..44]);
+        assert_eq!(wav.len(), 48044);
+        assert!(wav[44+400*48..44+600*48].iter().all(|x| *x == 0));
+        let level = |ms: usize| wav[44+ms*48..44+(ms+10)*48].chunks_exact(2)
+            .map(|x| i16::from_le_bytes([x[0], x[1]]).unsigned_abs()).max().unwrap();
+        assert!(level(740) > 5000);
+        assert!(level(990) < 950);
     }
 }

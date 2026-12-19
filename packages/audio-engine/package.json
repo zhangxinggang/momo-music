@@ -2,6 +2,7 @@
   "name": "@momo/audio-engine",
   "private": true,
   "type": "module",
+  "imports": { "#instruments": "./instruments.ts" },
   "exports": "./index.ts",
   "dependencies": {
     "@momo/music-core": "workspace:*"

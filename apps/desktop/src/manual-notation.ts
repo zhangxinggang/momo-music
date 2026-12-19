@@ -1,3 +1,4 @@
+import { workUnitCues } from "@momo/music-core/lyric-timing";
 import { pianoKeys } from "@momo/audio-engine";
 import { noteName, type LyricCue, type Work } from "@momo/music-core";
 import type { Sound } from "./scores";
@@ -55,14 +56,9 @@ export function readManualScore(source: string): Entry[] {
 }
 
 export function readWorkLyrics(work: Work): LyricCue[] {
-  if (work.scoreLyrics) return work.scoreLyrics;
-  if (work.midi) return work.midi.lyrics;
-  const audible = new Set(work.tracks.filter(t => !t.muted).map(t => t.id));
-  const beats = new Map(work.notes.filter(n => audible.has(n.track)).map(n => [n.id, n.beat]));
-  return (work.words ?? []).flatMap(word => {
-    const start = Math.min(...word.notes.map(id => beats.get(id) ?? Infinity));
-    return Number.isFinite(start) ? [{ text: word.text, at: start * 60 / work.bpm }] : [];
-  }).sort((a, b) => a.at - b.at);
+  if (work.words?.length) return workUnitCues(work);
+  if (work.lyricText) return [];
+  return work.scoreLyrics ?? work.midi?.lyrics ?? [];
 }
 
 export function lyricSpace(before: string, after: string) {
@@ -72,7 +68,7 @@ export function lyricSpace(before: string, after: string) {
 
 export function readWorkLyricLines(work: Work): LyricCue[] {
   const cues = readWorkLyrics(work);
-  if (work.scoreLyrics || work.midi) return cues;
+  if (!work.words?.length) return cues;
   const lines: LyricCue[] = [];
   let line: LyricCue | undefined;
   for (const cue of cues) {
@@ -82,7 +78,7 @@ export function readWorkLyricLines(work: Work): LyricCue[] {
         line ??= { at: cue.at, text: "" };
         line.text += lyricSpace(line.text, text) + text;
       }
-      if (line && (index < parts.length - 1 || /[。！？!?]$/u.test(line.text) || line.text.length >= 32)) {
+      if (line && (index < parts.length - 1)) {
         lines.push(line);
         line = undefined;
       }

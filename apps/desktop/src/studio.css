@@ -106,16 +106,33 @@ small {
   align-items: center;
   justify-content: space-between;
   gap: 20px;
-  height: 68px;
+  height: 48px;
   padding: 0 clamp(18px, 4vw, 68px);
   border-bottom: 1px solid var(--line);
 }
+.desktop-shell > .top { padding-inline: 0; user-select: none; }
+.desktop-shell > .top .brand { margin-inline-start: clamp(16px, 4vw, 68px); }
+.top[data-tauri-drag-region] { app-region: drag; }
+.top nav, .window-controls { app-region: no-drag; }
+.brand[data-tauri-drag-region] :is(i, b, img, em) { pointer-events: none; }
+.window-controls { display: flex; align-self: stretch; justify-self: end; }
+.window-controls button { width: 44px; padding: 0; border: 0; border-radius: 0; background: transparent; display: grid; place-items: center; }
+.window-controls button:focus-visible { outline-offset: -4px; }
+.window-controls button span { display: block; width: 11px; }
+.window-minimize { border-bottom: 1px solid currentColor; }
+.window-maximize { height: 10px; border: 1px solid currentColor; }
+.window-close span { position: relative; height: 12px; }
+.window-close span::before, .window-close span::after {
+  content: ""; position: absolute; top: 50%; left: 0; width: 100%; border-bottom: 1px solid currentColor; transform: rotate(45deg);
+}
+.window-close span::after { transform: rotate(-45deg); }
+.window-controls .window-close:hover { color: white; background: #a42c3f; }
 .brand {
   display: flex;
   align-items: center;
   gap: 5px;
   font-family: "Segoe UI", sans-serif;
-  font-size: 23px;
+  font-size: 20px;
   font-weight: 700;
   letter-spacing: -1px;
 }
@@ -123,6 +140,12 @@ small {
   color: var(--mint);
   font-style: normal;
   font-weight: 350;
+}
+.brand-image {
+  width: 28px;
+  height: 28px;
+  margin-right: 8px;
+  object-fit: contain;
 }
 .logo {
   display: flex;
@@ -603,6 +626,21 @@ fieldset {
   height: 47px;
   border-radius: 5px;
 }
+.record-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.record-delete {
+  color: #ffb4b4;
+}
+.dialog.delete-dialog { width: min(400px, calc(100vw - 28px)); padding: 22px; color: var(--ink); }
+.delete-dialog::backdrop { background: #0b0e19b8; }
+.dialog.delete-dialog p { color: var(--muted); line-height: 1.6; overflow-wrap: anywhere; }
+.delete-dialog p.delete-error { color: #ffb4b4; }
+.delete-actions { justify-content: flex-end; margin-top: 20px; }
+.delete-confirm { color: #fbeff1; border-color: #9d4859; background: #813847; }
+.delete-confirm:hover:enabled { border-color: #cf697a; background: #9b4153; }
 .records small {
   display: block;
   margin-top: 5px;
@@ -695,6 +733,7 @@ fieldset {
   nav button {
     padding: 10px;
   }
+  .window-controls { height: 35px; }
   .studio-layout {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -752,6 +791,7 @@ select,
 .lyric-dialog .actions { justify-content: space-between; margin-top: 12px; }
 .library { overflow: visible; }
 .score-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-left: auto; }
+.practice-lyric-label { padding-inline: 3px; color: var(--muted); font-size: 12px; white-space: nowrap; }
 .score-transfer { position: relative; }
 .score-transfer summary, .score-actions .score-lyrics-edit {
   display: inline-flex;
@@ -840,6 +880,26 @@ select,
 .mood-workspace .inspector-parameters { overflow: auto; }
 
 @media (min-width: 761px) {
+  .app:has(> .perform-main) { display: flex; flex-direction: column; height: 100dvh; }
+  .app:has(> .perform-main) > .top { flex-shrink: 0; }
+  .perform-main {
+    display: flex;
+    flex-direction: column;
+    align-self: center;
+    flex: 1;
+    min-height: 0;
+    width: 100%;
+    margin: 0;
+    padding-block: clamp(8px, 2vh, 18px);
+  }
+  .perform-main > .instrument { flex: 0 0 auto; }
+  .perform-main > .library { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+  .perform-main .library-tools, .perform-main .score-paper { flex-shrink: 0; }
+  .perform-main .music-system { max-height: clamp(96px, 24vh, 200px); }
+  .perform-main .lyrics-window { min-height: 0; gap: clamp(4px, 1vh, 8px); padding-block: 5px; overflow: auto; scrollbar-width: none; }
+  .perform-main .lyrics-lines p { font-size: clamp(11px, 1.8vh, 15px); }
+  .perform-main .lyrics-lines .current { font-size: clamp(16px, 3vh, 24px); }
+  .perform-main .instrument .keyboard { height: clamp(96px, 19vh, 190px); }
   .app:has(> .mood-main) {
     display: flex;
     flex-direction: column;
@@ -855,10 +915,21 @@ select,
     min-height: 0;
     width: 100%;
     margin: 0;
-    padding-block: clamp(12px, 3vh, 30px);
+    padding-block: 8px 12px;
   }
   .mood-workspace { display: flex; flex: 1; flex-direction: column; min-height: 0; }
   .mood-workspace .studio-layout { flex: 1; grid-template-rows: minmax(0, 1fr); min-height: 0; }
   .mood-workspace .studio-transcript { min-height: 0; }
-  .mood-workspace .editor-head { padding-block: clamp(10px, 2vh, 20px); }
+  .mood-workspace .workspace-bar { margin-bottom: 8px; }
+  .mood-workspace .editor-head { padding-block: 9px; }
+}
+@media (min-width: 761px) and (max-height: 720px) {
+  .perform-main > .workspace-bar { margin-bottom: 8px; }
+  .perform-main .piano-spectrum { height: 54px; }
+  .perform-main .instrument .keyboard { height: clamp(88px, 16vh, 110px); }
+  .perform-main > .library { margin-top: 8px; padding-block: 9px; }
+  .perform-main .library-tools { margin-bottom: 7px; }
+  .perform-main .lyrics-lines { grid-template-rows: minmax(0, 1fr); }
+  .perform-main .lyrics-lines p:not(.current) { display: none; }
+  .perform-main .lyrics-lines .current { align-self: center; }
 }

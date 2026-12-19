@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from "vue";
 import { clamp, uid, type MoodBand, type MoodDraft, type MoodPoint } from "@momo/music-core";
-import { curveHeight, defaultMoodCategories, moodBandAt, moodBandPlacement, moodCubics } from "@momo/music-core/mood-curve";
+import { curveHeight, defaultMoodCategories, moodBandAt, moodBandPlacement, moodCubics, reorderMoodBands } from "@momo/music-core/mood-curve";
 import { clockLabel } from "@momo/music-core/mood";
 
 type CanvasData = Pick<MoodDraft, "curve" | "categories" | "bands">;
@@ -15,6 +15,7 @@ const selected = ref<number>();
 const history = ref<CanvasData[]>([]);
 const dragged = ref<string>();
 const preview = ref<MoodBand>();
+const previewOrder = ref<MoodBand[]>();
 const plotElement = ref<HTMLElement>();
 const libraryElement = ref<HTMLElement>();
 const returning = ref(false);
@@ -241,6 +242,7 @@ function clearDrag() {
   categoryPointer = undefined;
   dragged.value = undefined;
   preview.value = undefined;
+  previewOrder.value = undefined;
   returning.value = false;
 }
 
@@ -265,8 +267,12 @@ function moveCategory(event: PointerEvent) {
   dragged.value = start.id;
   cursor.value = undefined;
   returning.value = removing.value && inside(libraryElement.value, event);
-  preview.value = inside(plotElement.value, event)
-    ? moodBandPlacement(bands.value, start.id, location(event).y, 64 / 290, 3 / 290) : undefined;
+  const onCanvas = inside(plotElement.value, event);
+  const center = onCanvas ? location(event).y : 0;
+  const target = onCanvas && removing.value ? moodBandAt(bands.value, center) : undefined;
+  previewOrder.value = target && reorderMoodBands(bands.value, start.id, target.categoryId);
+  preview.value = onCanvas ? previewOrder.value?.find(band => band.categoryId === start.id) ??
+    moodBandPlacement(bands.value, start.id, center, 64 / 290, 3 / 290) : undefined;
 }
 
 function dropCategory(event: PointerEvent) {
@@ -275,10 +281,18 @@ function dropCategory(event: PointerEvent) {
   const id = dragged.value;
   if (id) {
     suppressCategoryClick = true;
-    if (inside(plotElement.value, event)) place(id, location(event).y);
+    if (previewOrder.value) commit({ bands: previewOrder.value });
+    else if (inside(plotElement.value, event)) place(id, location(event).y);
     else if (returning.value) removeBand(id);
   }
   clearDrag();
+}
+
+function stepBand(band: MoodBand, step: -1 | 1) {
+  const sorted = [...bands.value].sort((a, b) => b.low - a.low);
+  const target = sorted[sorted.indexOf(band) + step];
+  const next = target && reorderMoodBands(bands.value, band.categoryId, target.categoryId);
+  if (next) commit({ bands: next });
 }
 
 function clickCategory(event: MouseEvent, id: string) {
@@ -320,7 +334,7 @@ function saveName() {
         <span v-if="currentPoint">{{ time(currentPoint.x) }}</span>
         {{ currentBand ? names.get(currentBand.categoryId) : "自由绘制" }}
       </output>
-      <p v-if="stale" class="stale">心情曲线或区间已修改，可重新生成。</p>
+      <p v-if="stale" class="stale">创作内容已修改，可重新生成。</p>
       <div class="canvas-tools">
         <button type="button" :disabled="disabled || !!stroke || !history.length" @click="undo">撤销</button>
         <button type="button" :disabled="disabled || !!stroke || !draft.curve.length" @click="clearCurve">清空曲线</button>
@@ -360,8 +374,8 @@ function saveName() {
           :aria-label="`${names.get(band.categoryId)}，拖动或用上下方向键移动`"
           @pointerdown="startDrag($event, band.categoryId)" @pointermove="moveCategory" @pointerup="dropCategory"
           @pointercancel="clearDrag" @lostpointercapture="clearDrag"
-          @keydown.up.prevent="place(band.categoryId, (band.high + band.low) / 2 + 0.06)"
-          @keydown.down.prevent="place(band.categoryId, (band.high + band.low) / 2 - 0.06)">
+          @keydown.up.prevent="stepBand(band, -1)"
+          @keydown.down.prevent="stepBand(band, 1)">
           {{ names.get(band.categoryId) }}
         </button>
         <button type="button" class="band-remove" :aria-label="`移出${names.get(band.categoryId)}`"

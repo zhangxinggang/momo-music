@@ -8,7 +8,9 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
-$singerFolder = Join-Path $env:LOCALAPPDATA 'studio.momo.music/singing'
+$identifier = & node (Join-Path $PSScriptRoot 'product.mjs') identifier
+if ($LASTEXITCODE -ne 0) { throw 'Unable to resolve the music product.' }
+$singerFolder = Join-Path $env:LOCALAPPDATA "$identifier/singing"
 New-Item -ItemType Directory -Path $singerFolder -Force | Out-Null
 
 function Get-SingerAsset($file, $provided, $url, $sha256) {

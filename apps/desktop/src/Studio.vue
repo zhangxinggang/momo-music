@@ -2,6 +2,9 @@
 import { computed, ref, onBeforeUnmount, onMounted, watch } from "vue";
 import CurveEditor from "@momo/curve-editor";
 import InstrumentPicker from "./InstrumentPicker.vue";
+import { profileFor, chartDate, coverage, knownLyric } from "@momo/music-core/pop";
+import { arrange, backingFor } from "@momo/music-core/arrangement";
+import BandSettings from "./BandSettings.vue";
 import MoodCanvas from "./MoodCanvas.vue";
 import MoodSnapshot from "./MoodSnapshot.vue";
 import StudioHistory from "./StudioHistory.vue";
@@ -23,13 +26,16 @@ import {
   type Stroke,
   totalBeats,
 } from "@momo/music-core";
-import { clockLabel, composeMoodScore, maxMoodDuration, maxMoodTempoMultiplier, MoodResponseError, moodPrompt, moodTempoMultiplier, parseMoodScore, planMoodScore } from "@momo/music-core/mood";
+import { clockLabel, composeMoodScore, maxMoodDuration, maxMoodTempoMultiplier, MoodResponseError, moodPrompt, moodTempoMultiplier, parseMoodScore, planMoodScore, previewMoodBpm } from "@momo/music-core/mood";
 import { moodInputSignature } from "@momo/music-core/mood-curve";
 import { fitSongLyrics, localSongLyrics, parseSongLyrics, planLyrics, songLyricPrompt, suppliedLyricLines } from "@momo/music-core/lyrics";
+import { composeLyricScore, lyricScorePrompt, parseLyricScore, parsePolishedLyrics, planLyricScore, polishLyricPrompt, tidyLyricDraft } from "@momo/music-core/lyric-score";
+import { readWorkLyricLines } from "./manual-notation";
 import { instruments, play, prepareInstrument, resolveInstrument, stop, strike, volume, type InstrumentId, type VocalPlayback } from "@momo/audio-engine";
 import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
 import { listModelHistory, modelRequest, message, type MusicTask, type Profile } from "./model";
 import { loadVocalTrack, readSingerSettings, singerOptions, singerSettingsKey } from "./vocal-track";
+import { storageKey } from "./product";
 const work = defineModel<Work>({ required: true });
 const props = defineProps<{ profile?: Profile }>(),
   emit = defineEmits<{ settings: []; saved: []; fresh: []; busy: [boolean]; practice: [] }>();
@@ -60,14 +66,25 @@ const submitLabel = computed(() => active.value === "notes"
   : (mood.value ? "为曲谱配词" : "为当前轨道配词"));
 const moodTab = ref<"draw" | "score">("draw");
 const moodInstrument = computed(() => resolveInstrument(mood.value?.instrument));
-const snapshotInstrument = computed(() => resolveInstrument(mood.value?.snapshot?.instrument));
+const popProfile = computed(() => mood.value && profileFor(mood.value, work.value.prompt || mood.value.snapshot?.creativeIntent));
+function togglePop() {
+  const draft = mood.value!;
+  draft.pop = draft.pop ? undefined : { strength: 75, seed: 1 };
+}
 const moodDuration = computed(() => mood.value?.durationSeconds ?? 0);
+const tempoRate = computed(() => moodTempoMultiplier(mood.value?.tempoMultiplier));
+const nextBpm = computed(() => mood.value
+  ? Math.round(previewMoodBpm(mood.value, work.value.prompt.trim() || mood.value.snapshot?.creativeIntent || "")) : 0);
 const staleMood = computed(() => {
   const draft = mood.value;
-  return !!draft?.snapshot?.inputSignature && draft.snapshot.inputSignature !== moodInputSignature(draft);
+  const snapshot = draft?.snapshot;
+  // The snapshot records the instrument used for composition. Playback can change independently.
+  return !!draft && !!snapshot && (snapshot.inputSignature !== undefined && snapshot.inputSignature !== moodInputSignature({ ...draft, instrument: snapshot.instrument }) ||
+    snapshot.lyricSource !== undefined && tidyLyricDraft(draft.lyricDraft ?? "") !== snapshot.lyricSource);
 });
-const thinkingEnabled = ref(localStorage.getItem("momo-music.creator-thinking") !== "off");
-watch(thinkingEnabled, value => localStorage.setItem("momo-music.creator-thinking", value ? "on" : "off"));
+const thinkingKey = storageKey("creator-thinking");
+const thinkingEnabled = ref(localStorage.getItem(thinkingKey) !== "off");
+watch(thinkingEnabled, value => localStorage.setItem(thinkingKey, value ? "on" : "off"));
 const scoreTime = computed(() => playing.value ? Math.max(0, beat.value) * 60 / work.value.bpm : null);
 const singing = ref(false);
 const singingError = ref("");
@@ -95,11 +112,11 @@ let instrumentRevision = 0;
 async function chooseMoodInstrument(id: InstrumentId) {
   if (!mood.value) return;
   const revision = ++instrumentRevision;
-  mood.value.instrument = id;
   loadingInstrument.value = id;
   instrumentError.value = "";
   try {
     await prepareInstrument(id);
+    if (revision === instrumentRevision && mood.value) mood.value.instrument = id;
   } catch (e) {
     if (revision === instrumentRevision) instrumentError.value = "音色载入失败 · " + message(e);
   } finally {
@@ -114,11 +131,8 @@ function changeDuration(event: Event, unit: 1 | 60) {
   mood.value.durationSeconds = clamp(other + (unit === 60 ? value * 60 : Math.min(value, 59)), 0, maxMoodDuration);
   input.value = String(unit === 60 ? Math.floor(mood.value.durationSeconds / 60) : mood.value.durationSeconds % 60);
 }
-function changeMoodTempo(event: Event) {
-  if (!mood.value) return;
-  const input = event.target as HTMLInputElement;
-  mood.value.tempoMultiplier = moodTempoMultiplier(Math.round(input.valueAsNumber * 20) / 20);
-  input.value = String(mood.value.tempoMultiplier);
+function changeMoodTempo(value: number) {
+  if (mood.value) mood.value.tempoMultiplier = moodTempoMultiplier(value);
 }
 const editor = ref<InstanceType<typeof CurveEditor>>();
 const historyDialog = ref<InstanceType<typeof StudioHistory>>();
@@ -196,12 +210,15 @@ const melody = computed(() =>
 );
 let cancel: (() => Promise<unknown>) | undefined;
 let playbackRevision = 0;
-function halt() {
+function finishPlayback() {
   playbackRevision++;
-  stop();
   playing.value = false;
   beat.value = -1;
   snapshotFinished.value = false;
+}
+function halt() {
+  stop();
+  finishPlayback();
 }
 function checkpoint() {
   history.value.push(JSON.stringify(work.value));
@@ -352,7 +369,6 @@ async function listen(span = range.value, only = solo.value, vocal?: VocalPlayba
   }
   playing.value = true;
   beat.value = span.start;
-  const instrument = snapshotInstrument.value;
   try {
     await play(
       ns,
@@ -361,11 +377,12 @@ async function listen(span = range.value, only = solo.value, vocal?: VocalPlayba
       !mood.value && loop.value,
       (b) => (beat.value = b),
       () => {
-        halt();
+        finishPlayback();
         snapshotFinished.value = !!mood.value && span.end >= totalBeats(work.value);
       },
-      () => instrument,
+      () => moodInstrument.value,
       vocal,
+      only ? undefined : backingFor(work.value),
     );
   } catch (e) {
     if (revision === playbackRevision) {
@@ -438,9 +455,28 @@ async function cancelSinging() {
 }
 function auditionSnapshot(pitch: number) {
   const revision = playbackRevision;
-  void strike(pitch, snapshotInstrument.value).catch(e => {
+  void strike(pitch, moodInstrument.value).catch(e => {
     if (revision === playbackRevision) status.value = message(e);
   });
+}
+async function auditionStyle() {
+  if(!mood.value) return;
+  if(playing.value){halt();return;}
+  const d={...mood.value,durationSeconds:16};
+  const intent = work.value.prompt || d.snapshot?.creativeIntent || "";
+  const score = composeMoodScore(d, current.value.id, intent);
+  const sample: Work = { ...work.value, ...score, mood: d, words: [], scoreLyrics: undefined, arrangement: undefined };
+  const span=score.sections.find(s=>s.role==="chorus")??{start:0,end:8};
+  const sampleEnd = Math.min(score.bars * 4, span.start + 8);
+  const sampleStart = Math.max(0, sampleEnd - 8);
+  halt();playing.value=true;
+  try {await play(score.notes,score.bpm,{start:sampleStart,end:sampleEnd},false,()=>{},finishPlayback,
+    ()=>moodInstrument.value,undefined,backingFor(sample));}
+  catch(e){halt();status.value=message(e);}
+}
+function rebuildBand() {
+  if (playing.value) halt();
+  work.value.arrangement = arrange(work.value);
 }
 function listenWord(ids: string[]) {
   const ns = work.value.notes.filter((n) => ids.includes(n.id));
@@ -464,18 +500,21 @@ function lit(ids: string[]) {
     )
   );
 }
-async function generate(text: string, withLyrics = false) {
+async function generate(text: string, withLyrics = false, lyricAction?: "polish" | "compose") {
   if (job.value || singing.value || active.value === "settings") return;
   status.value = "";
-  const lyrics = active.value === "words",
+  const lyrics = active.value === "words" && !lyricAction,
     span = { ...range.value };
   const draft = !lyrics && mood.value;
-  if (draft && draft.curve.length < 2 && !draft.scene.trim() && !text.trim()) {
+  const lyricDraft = lyricAction && draft ? tidyLyricDraft(draft.lyricDraft ?? "") : "";
+  if (lyricAction && !lyricDraft) { status.value = "请先填写歌词草稿。"; return; }
+  if (lyricAction && lyricDraft.length > 2400) { status.value = "歌词草稿最多 2400 字符。"; return; }
+  if (!lyricAction && draft && draft.curve.length < 2 && !draft.scene.trim() && !text.trim()) {
     moodTab.value = "draw";
     status.value = "请画一条心情曲线，或填写场景、创作描述。";
     return;
   }
-  if (draft && (!Number.isInteger(draft.durationSeconds) || draft.durationSeconds < 1 || draft.durationSeconds > maxMoodDuration)) {
+  if (draft && lyricAction !== "polish" && (!Number.isInteger(draft.durationSeconds) || draft.durationSeconds < 1 || draft.durationSeconds > maxMoodDuration)) {
     active.value = "settings";
     status.value = "请设置 1 秒至 10 分钟的曲谱时长。";
     return;
@@ -504,10 +543,10 @@ async function generate(text: string, withLyrics = false) {
   halt();
   const taskType = active.value;
   generationTab.value = taskType;
-  job.value = lyrics ? "正在配词" : draft ? "正在生成曲谱" : "正在生成音符";
+  job.value = lyricAction === "polish" ? "正在完善歌词" : lyrics ? "正在配词" : draft ? "正在生成曲谱" : "正在生成音符";
   const instrument = moodInstrument.value;
-  const field = lyrics ? "lyricPrompt" : "prompt";
-  const userPrompt = text.trim() || (lyrics ? "根据曲谱生成歌词"
+  const field = lyrics || lyricAction ? "lyricPrompt" : "prompt";
+  const userPrompt = text.trim() || (lyricAction === "polish" ? "完善歌词草稿" : lyricAction === "compose" ? "根据歌词生成曲谱" : lyrics ? "根据曲谱生成歌词"
     : draft ? draft.scene.trim() || "根据心情曲线生成曲谱" : "根据画布上的曲线生成音符");
   work.value[field] = "";
   pending.value = { prompt: userPrompt, status: job.value + "…", state: "working" };
@@ -551,20 +590,34 @@ async function generate(text: string, withLyrics = false) {
   async function writeLyrics(notes: typeof melody.value, intent: string, composition = work.value) {
     const snapshot = composition.mood?.snapshot;
     const context = {
+      pop: composition.mood && profileFor(composition.mood, snapshot?.creativeIntent),
       bpm: composition.bpm, key: composition.key, scene: snapshot?.scene ?? composition.mood?.scene,
       interpretation: snapshot?.interpretation, compositionIntent: snapshot?.creativeIntent,
     };
     const original = suppliedLyricLines(intent);
-    if (original.length) return { lines: original, words: alignLyricLines(original, notes), status: "歌词已对齐" };
+    if (original.length) {
+      const phrases=planLyrics(notes,composition.sections).filter(s=>s.role!=="intro" && s.role!=="outro");
+      if(!phrases.length) throw Error("当前范围没有人声乐句。");
+      if(original.length>phrases.length) throw Error("歌词行数超过可用乐句，请扩大配词范围或使用按歌词作曲。");
+      const words=original.flatMap((line,i)=>{
+        const group=alignLyricLines([line],phrases[i].notes);
+        if(i+1<original.length && group.length)group[group.length-1].text+="\n";
+        return group;
+      });
+      return {lines:original,words,status: context.pop && original.some(knownLyric)
+        ? "原词已保留 · 部分歌词与参考片段相近" : "歌词已按乐句对齐"};
+    }
     const slots = planLyrics(notes, composition.sections, snapshot?.timeline
-      ? { timeline: snapshot.timeline, beats: totalBeats(composition) } : undefined);
+      ? { timeline: snapshot.timeline, beats: totalBeats(composition), pop: context.pop } : undefined);
     let lines;
+    let modelIssue = "";
     try {
       if (profile) {
         const { mandarinPhones } = await import("@momo/music-core/singing");
         if (isCancelled()) return;
         const parse = (reply: string) => {
           const draft = parseSongLyrics(reply, slots);
+          if (context.pop && [...draft.values()].some(knownLyric)) throw new LyricResponseError("歌词与参考片段过近，请改写。");
           mandarinPhones([...draft.values()].join("\n"));
           return draft;
         };
@@ -584,17 +637,47 @@ async function generate(text: string, withLyrics = false) {
         if (isCancelled()) return;
         lines = parse(final);
       }
-    } catch {
+    } catch (reason) {
+      modelIssue=message(reason);
       if (isCancelled()) return;
     }
     if (isCancelled()) return;
     return { ...fitSongLyrics(slots, lines ?? localSongLyrics(slots, intent, context)),
-      status: lines ? "歌词已生成" : "已在本地生成歌词" };
+      status: lines ? (modelIssue ? "已保留模型初稿 · 润色未完成" : "歌词已生成") : modelIssue ? "模型未返回可唱歌词 · 本地模板草稿" : "本地模板草稿" };
   }
   try {
     await historyRead;
     if (isCancelled()) return;
-    if (lyrics) {
+    if (draft && lyricAction === "polish") {
+      if (profile) {
+        const raw = await request(polishLyricPrompt(lyricDraft, text, draft.scene), "正在完善歌词…", "words");
+        if (isCancelled()) return;
+        draft.lyricDraft = parsePolishedLyrics(raw);
+      } else draft.lyricDraft = lyricDraft;
+      Object.assign(exchange, { status: profile ? "歌词草稿已完善" : "歌词分行已整理 · 本地", body: draft.lyricDraft });
+    } else if (draft && lyricAction === "compose") {
+      const plan = planLyricScore(draft, lyricDraft, text);
+      const track = current.value.id;
+      let arranged;
+      if (profile) {
+        try {
+          const raw = await request(lyricScorePrompt(plan, draft.scene, text), "正在按歌词生成曲谱…", "notes");
+          if (!isCancelled()) arranged = parseLyricScore(raw, plan, track);
+        } catch {
+          if (isCancelled()) return;
+        }
+      }
+      if (isCancelled()) return;
+      const local = !arranged;
+      const { interpretation, ...score } = arranged ?? composeLyricScore(plan, track);
+      checkpoint();
+      work.value = { ...work.value, ...score, scoreLyrics: undefined, vocal: undefined,
+        mood: { ...draft, lyricDraft, snapshot: { pop: plan.pop, interpretation, instrument, creativeIntent: text.trim() || undefined,
+          scene: draft.scene, timeline: plan.timeline, inputSignature: moodInputSignature(draft), lyricSource: lyricDraft } } };
+      moodTab.value = "score";
+      Object.assign(exchange, scoreReply(score.notes.length, interpretation), { openScore: true,
+        status: local ? "已在本地按歌词作曲" : "已按歌词生成曲谱" });
+    } else if (lyrics) {
       const notes = melody.value;
       const lyricsResult = await writeLyrics(notes, text);
       if (!lyricsResult || isCancelled()) return;
@@ -611,28 +694,30 @@ async function generate(text: string, withLyrics = false) {
         body: lyricsResult.lines.join("\n"), openScore: !!mood.value });
     } else if (draft) {
       const track = current.value.id;
-      const plan = draft.curve.length >= 2 || moodTempoMultiplier(draft.tempoMultiplier) > 1 ? planMoodScore(draft, text) : undefined;
+      const intent = text.trim() || draft.snapshot?.creativeIntent || "";
+      const plan = planMoodScore(draft, intent);
       let result;
       try {
         if (profile) {
-          const raw = await request(moodPrompt(draft, text, instrumentName, false, plan));
+          const raw = await request(moodPrompt(draft, intent, instrumentName, false, plan));
           if (isCancelled()) return;
           result = await readWithRetry(raw, reply => parseMoodScore(reply, draft, track, plan),
-            () => moodPrompt(draft, text, instrumentName, true, plan));
+            () => moodPrompt(draft, intent, instrumentName, true, plan));
         }
       } catch {
         if (isCancelled()) return;
       }
       if (isCancelled()) return;
       const local = !result;
-      const { interpretation, ...score } = result ?? composeMoodScore(draft, track, text, plan);
+      const { interpretation, ...score } = result ?? composeMoodScore(draft, track, intent, plan);
       const lyricPrompt = work.value.lyricPrompt || work.value.scoreLyrics?.map(cue => cue.text).join("\n") || "";
       checkpoint();
       const composition: Work = {
         ...work.value, ...score, words: [], scoreLyrics: undefined, vocal: undefined, lyricPrompt,
-        mood: { ...draft, snapshot: { interpretation, instrument, creativeIntent: text.trim() || undefined,
-          scene: draft.scene, timeline: plan?.timeline ?? [], inputSignature: moodInputSignature(draft) } },
+        mood: { ...draft, snapshot: { pop: plan.pop, interpretation, instrument, creativeIntent: intent || undefined,
+          scene: draft.scene, timeline: plan.timeline, inputSignature: moodInputSignature(draft) } },
       };
+      if (withLyrics) composition.arrangement = arrange(composition);
       work.value = composition;
       moodTab.value = "score";
       Object.assign(exchange, scoreReply(score.notes.length, interpretation), { openScore: true });
@@ -663,6 +748,9 @@ async function generate(text: string, withLyrics = false) {
       );
       Object.assign(exchange, scoreReply(notes.length));
     }
+    if (lyricAction === "compose" && mood.value?.pop && lyricDraft.split("\n").some(knownLyric))
+      exchange.status = "原词已保留 · 部分歌词与参考片段相近";
+    if (lyricAction !== "polish" && mood.value?.band) rebuildBand();
     exchange.state = "done";
   } catch (e) {
     if (exchange.state !== "cancelled") {
@@ -915,10 +1003,38 @@ onBeforeUnmount(() => {
                 :value="moodDuration % 60" @change="changeDuration($event, 1)" /> 秒</label>
             </div>
           </fieldset>
-          <label class="mood-tempo">节奏倍率
-            <span><input type="number" min="1" :max="maxMoodTempoMultiplier" step="0.05"
-              :value="moodTempoMultiplier(mood.tempoMultiplier)" @change="changeMoodTempo" /> ×</span>
-          </label>
+          <div v-if="mood" class="mood-tempo">
+            <label>流行风格<select v-model="mood.style" @change="rebuildBand"><option :value="undefined">随描述</option><option value="ballad">律动抒情</option><option value="pop">轻快华语</option><option value="dance">舞曲流行</option></select></label>
+            <label>节奏精度<select v-model="mood.gridMode"><option :value="undefined">自动</option><option value="practice">手弹 · 八分</option><option value="production">制作 · 十六分</option></select></label>
+
+            <label for="mood-tempo-slider">节奏倍率 <output for="mood-tempo-slider">{{ tempoRate }}×</output></label>
+            <div class="tempo-controls">
+              <button type="button" aria-label="降低节奏倍率" :disabled="tempoRate <= 1" @click="changeMoodTempo(tempoRate - 0.05)">−</button>
+              <input id="mood-tempo-slider" type="range" min="1" :max="maxMoodTempoMultiplier" step="0.05"
+                :value="tempoRate" @input="changeMoodTempo(($event.target as HTMLInputElement).valueAsNumber)" />
+              <button type="button" aria-label="提高节奏倍率" :disabled="tempoRate >= maxMoodTempoMultiplier"
+                @click="changeMoodTempo(tempoRate + 0.05)">＋</button>
+            </div>
+            <small>下次生成约 {{ nextBpm }} BPM</small>
+          </div>
+          <section class="chart-settings">
+            <label class="setting-toggle"><input type="checkbox" :checked="!!mood.pop" @change="togglePop">流行参考 · 抖音热歌 Top 50</label>
+            <template v-if="mood.pop && popProfile">
+              <small>{{ chartDate }} · 速度 {{coverage.bpm.count}} 首 · 中文分句 {{coverage.units.count}} 首 · 重复段 {{coverage.refrain.count}} 首</small>
+              <label class="chart-strength">参考强度<input type="range" min="5" max="100" step="5" v-model.number="mood.pop.strength">
+                <output>{{mood.pop.strength}}%</output>
+              </label>
+              <small>主歌约 {{popProfile.units}} 字 · 副歌约 {{popProfile.refrain}} 字 · 音域 {{popProfile.range}} 半音</small>
+              <div class="chart-actions">
+                <button type="button" @click="mood.pop.seed++">换个动机 · {{mood.pop.seed}}</button>
+                <button v-if="mood.band?.mode==='band'" type="button"
+                  @click="mood.band.harmony = popProfile.harmony === 'guitar' ? 'guitar' : 'piano'; rebuildBand()">
+                  采用{{popProfile.measuredTimbre ? '推荐' : '预设'}}{{popProfile.harmony === 'guitar' ? '吉他' : '钢琴'}}
+                </button>
+              </div>
+            </template>
+          </section>
+          <BandSettings :work="work" :playing="playing" :disabled="singing" @change="rebuildBand" @preview="auditionStyle" />
           <label class="setting-toggle"><input v-model="thinkingEnabled" type="checkbox" /> 思考模式</label>
           <InstrumentPicker :model-value="moodInstrument" :disabled="!!job" :loading="loadingInstrument"
             :error="instrumentError" @update:model-value="chooseMoodInstrument" />
@@ -1009,10 +1125,23 @@ onBeforeUnmount(() => {
             :submit-label="submitLabel" :disabled="!!job || singing" :generating="!!generationTab"
             :can-stop="pending?.state === 'working' || pending?.state === 'cancelled'"
             :allow-empty="active === 'notes' || !!melody.length" @submit="generate" @stop="cancelGeneration">
-            <template v-if="active === 'notes' && mood" #leading>
-              <div class="composer-field">
+            <template v-if="mood" #leading>
+              <div v-if="active === 'notes'" class="composer-field">
                 <label for="studio-scene">当前场景</label>
                 <input id="studio-scene" v-model="mood.scene" placeholder="例如：深夜独处" :disabled="!!job" />
+              </div>
+              <div v-else class="composer-field">
+                <label for="studio-lyric-draft">歌词草稿</label>
+                <textarea id="studio-lyric-draft" v-model="mood.lyricDraft" rows="3" maxlength="2400"
+                  placeholder="每行一句，空行分段" :disabled="!!job || singing" />
+                <div v-if="!job" class="lyric-draft-actions">
+                  <button v-if="!mood.lyricDraft?.trim() && (work.words.length || work.scoreLyrics?.length)" type="button"
+                    :disabled="singing" @click="mood.lyricDraft = readWorkLyricLines(work).map(line => line.text).join('\n')">载入已配歌词</button>
+                  <button type="button" :disabled="singing || !mood.lyricDraft?.trim()"
+                    @click="generate(promptDraft, false, 'polish')">完善歌词</button>
+                  <button type="button" :disabled="singing || !mood.lyricDraft?.trim()"
+                    @click="generate(promptDraft, false, 'compose')">按歌词生成曲谱</button>
+                </div>
               </div>
             </template>
             <template v-if="mood && active === 'notes'" #footer>
@@ -1029,17 +1158,27 @@ onBeforeUnmount(() => {
       </aside>
     </div>
     <StudioHistory ref="historyDialog" />
-    <SingingSettings ref="singingSettings" v-model="singerSettings" :duration="mood?.snapshot ? seconds(work) : moodDuration" />
+    <SingingSettings ref="singingSettings" v-model="singerSettings" :work="work" :duration="mood?.snapshot ? seconds(work) : moodDuration" />
   </section>
 </template>
 
 <style scoped>
+.chart-settings { display:grid; gap:9px; }
+.chart-settings .setting-toggle { display:flex; align-items:center; margin:0; }
+.chart-settings .chart-strength,.chart-actions { display:flex; align-items:center; gap:8px; margin:0; }
+.chart-actions button { padding:5px 8px; font-size:12px; }
+.chart-strength input { flex:1; padding:0; }
+.chart-strength output { color:var(--mint); }
 .mood-tabs { padding-inline: 14px; }
 .mood-tabs button { flex: none; padding-inline: 14px; }
 .mood-settings { display: grid; align-content: start; gap: 17px; min-width: 0; }
 .mood-duration { min-width: 0; padding: 0; border: 0; margin: 0; }
 .mood-tempo { display: grid; gap: 6px; font-size: 13px; }
-.mood-tempo input { width: 85px; }
+.mood-tempo label { display: flex; justify-content: space-between; }
+.mood-tempo output { color: var(--mint); font-variant-numeric: tabular-nums; }
+.tempo-controls { display: grid; grid-template-columns: 32px minmax(0, 1fr) 32px; align-items: center; gap: 8px; }
+.tempo-controls button { padding: 3px; min-height: 30px; }
+.tempo-controls input { width: 100%; padding: 0; margin: 0; }
 .mood-duration legend, .composer-field label { color: var(--ink); padding: 0; font-size: 13px; }
 .duration-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .duration-fields label { display: flex; flex-direction: row; align-items: center; gap: 7px; white-space: nowrap; }
@@ -1047,6 +1186,9 @@ onBeforeUnmount(() => {
 .composer-field { display: grid; gap: 5px; }
 .composer-field label { margin: 0; }
 .composer-field input { width: 100%; min-width: 0; font-size: 13px; }
+.composer-field textarea { width: 100%; min-height: 62px; max-height: 140px; font-size: 13px; }
+.lyric-draft-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.lyric-draft-actions button { padding: 5px 7px; font-size: 12px; }
 .composer-duration { margin-right: auto; align-self: center; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .composer-with-lyrics { padding: 5px 8px; font-size: 12px; }
 .composer-status.status { margin: 0; color: var(--ink); }

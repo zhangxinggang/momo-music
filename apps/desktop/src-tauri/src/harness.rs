@@ -74,7 +74,7 @@ impl Conversation {
         if !matches!(self.kind.as_str(), "notes" | "words") {
             return Err("创作对话类型无效".into());
         }
-        let app_dir = db.0.parent().ok_or("应用数据目录不可用")?;
+        let app_dir = db.path.parent().ok_or("应用数据目录不可用")?;
         Ok((app_dir.join("harness").join(id.to_string()).join(&self.kind), id))
     }
 }
@@ -158,8 +158,8 @@ pub async fn list_model_history(db: State<'_, Database>, work_id: String) -> Res
 
 #[tauri::command]
 pub async fn list_model_conversations(db: State<'_, Database>) -> Result<Vec<Value>> {
-    let db = Database(db.0.clone());
-    let root = db.0.parent().ok_or("应用数据目录不可用")?.join("harness");
+    let db = db.inner().clone();
+    let root = db.path.parent().ok_or("应用数据目录不可用")?.join("harness");
     tauri::async_runtime::spawn_blocking(move || {
         let projects = match fs::read_dir(root) {
             Ok(projects) => projects,

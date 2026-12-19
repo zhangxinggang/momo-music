@@ -3,6 +3,7 @@ import { ref, computed, watch, onMounted, onBeforeUnmount } from "vue";
 import { makeTrack, newWork, seconds, uid, type LyricCue, type Work } from "@momo/music-core";
 import {
   pianoKeys,
+  holdKey,
   strike,
   play,
   stop,
@@ -15,6 +16,7 @@ import {
   type InstrumentId,
   type VocalPlayback,
 } from "@momo/audio-engine";
+import { backingFor } from "@momo/music-core/arrangement";
 import PerformSettings from "./PerformSettings.vue";
 import { scores, readMidi, manualScores } from "./scores";
 import { readManualScore, readWorkLyricLines, readWorkLyrics, readWorkScore, readSoundScore } from "./manual-notation";
@@ -24,8 +26,13 @@ import { message } from "./model";
 import PianoSpectrum from "./PianoSpectrum.vue";
 import { downloadScoreFile, exportMidi, formatLrc, parseLyrics, readLyricFile } from "./score-files";
 import { publicDomainLyrics } from "./public-domain-lyrics";
-import { isTauri } from "@tauri-apps/api/core";
+import { invoke, isTauri } from "@tauri-apps/api/core";
+import { vocalMusicXml } from "./vocal-xml";
+import { calibratedScore } from "./calibrated-scores";
+import { editScoreLyrics, hasTimes } from "@momo/music-core/lyric-timing";
+import { practiceLyric } from "./practice-lyrics";
 import { loadVocalTrack } from "./vocal-track";
+import { storageKey } from "./product";
 const props = defineProps<{ works: Work[]; practiceWork?: Work; saveScore: (score: Work) => Promise<void> }>();
 const emit = defineEmits<{ loadWorks: []; create: [] }>();
 const reader = ref<InstanceType<typeof ManualScore>>();
@@ -43,29 +50,34 @@ const names = ref(false),
   manual = ref(0),
   tab = ref(props.practiceWork ? "我的曲谱" : "手弹曲谱");
 const catalog = [
-  ...manualScores.map(s => ({ name: s.name.trim(), kind: "键位谱", load: async () => ({ entries: readManualScore(s.content), lyrics: [] as LyricCue[] }) })),
+  ...manualScores.map(s => ({ name: s.name.trim(), kind: calibratedScore(s.name.trim()) ? "校准练习谱" : "键位谱", load: async () => {
+    const timed=calibratedScore(s.name.trim());
+    return {entries:timed?readSoundScore(timed.notes):readManualScore(s.content), lyrics:timed?.lyrics??[], units:timed?.units??[]};
+  } })),
   ...scores.map(s => ({
     name: s.name.trim(), kind: s.kind, load: async () => {
       const { notes, lyrics } = await s.load();
-      return { entries: readSoundScore(notes), lyrics: lyrics ?? [] };
+      const timed=s.kind==="简谱" ? calibratedScore(s.name.trim(),2) : undefined;
+      return { entries: readSoundScore(notes), lyrics: timed?.lyrics ?? lyrics ?? [], units:timed?.units??[] };
     }
   })),
 ];
 const loaded = ref<ReturnType<typeof readManualScore>>([]);
+const timedUnits=ref<LyricCue[]>([]);
 const timedLyrics = ref<LyricCue[]>([]);
 const loading = ref(false);
 watch(() => catalog[manual.value], async (song, _, onCleanup) => {
   let stale = false;
   onCleanup(() => { stale = true; });
   loaded.value = [];
-  timedLyrics.value = [];
+  timedLyrics.value = []; timedUnits.value=[];
   loading.value = true;
   error.value = "";
   try {
     const result = await song.load();
     if (!stale) {
       loaded.value = result.entries;
-      timedLyrics.value = result.lyrics;
+      timedLyrics.value = result.lyrics; timedUnits.value=result.units;
     }
   } catch (e) {
     if (!stale) error.value = message(e);
@@ -82,7 +94,7 @@ const selectedWork = computed(
   () =>
     published.value.find((w) => w.id === savedId.value) ?? published.value[0],
 );
-const playVocalKey = "momo-music.perform.with-vocal";
+const playVocalKey = storageKey("perform.with-vocal");
 const playVocal = ref(localStorage.getItem(playVocalKey) === "on");
 watch(playVocal, enabled => localStorage.setItem(playVocalKey, enabled ? "on" : "off"));
 const availableVocal = computed(() => isTauri() && tab.value === "我的曲谱" ? selectedWork.value?.vocal : undefined);
@@ -107,7 +119,7 @@ watch(
   { flush: "sync" },
 );
 watch([manual, savedId], halt, { flush: "sync" });
-const lyricsKey = "momo-music.score-lyrics";
+const lyricsKey = storageKey("score-lyrics");
 const lyricDialog = ref<HTMLDialogElement>();
 const lyricDraft = ref("");
 const lyricError = ref("");
@@ -116,25 +128,40 @@ const lyricFileInput = ref<HTMLInputElement>();
 const customLyrics = ref<Record<string, string>>(JSON.parse(localStorage.getItem(lyricsKey) ?? "{}"));
 const songLyricsKey = computed(() => {
   const { name, kind } = catalog[manual.value];
-  return kind + ":" + name;
+  return (kind === "校准练习谱" ? "键位谱" : kind) + ":" + name;
 });
-const sourceLyrics = computed(() => {
+const builtinLyrics = computed(() => {
   const name = catalog[manual.value].name;
   const known = manualScores.find(s => s.name.trim().toLowerCase() === name.toLowerCase() && s.lyrics?.trim());
   return known?.lyrics ?? publicDomainLyrics.get(name);
 });
+const practice = computed(() => practiceLyric(catalog[manual.value].name));
+const sourceLyrics = computed(() => builtinLyrics.value ?? practice.value?.text);
+const showingPractice = computed(() => tab.value === "手弹曲谱" && !customLyrics.value[songLyricsKey.value] &&
+  !timedLyrics.value.length && !builtinLyrics.value && !!practice.value);
+async function openLyricSource() {
+  const url = practice.value?.source;
+  if (!url) return;
+  try {
+    if (isTauri()) await invoke("open_lyric_source", { url });
+    else window.open(url, "_blank", "noopener,noreferrer");
+  } catch (reason) { error.value = message(reason); }
+}
 const lyricCues = computed<LyricCue[]>(() => {
   if (tab.value === "我的曲谱") {
     const work = selectedWork.value;
     return work ? readWorkLyrics(work) : [];
   }
   const override = customLyrics.value[songLyricsKey.value];
-  if (override) return parseLyrics(override, entries.value);
+  if (override) return hasTimes(override) ? parseLyrics(override, entries.value) : [];
   if (timedLyrics.value.length) return timedLyrics.value;
-  return parseLyrics(sourceLyrics.value ?? "", entries.value, catalog[manual.value].name);
+  return hasTimes(sourceLyrics.value ?? "") ? parseLyrics(sourceLyrics.value!, entries.value) : [];
 });
 const displayedLyrics = computed(() => tab.value === "我的曲谱" && selectedWork.value
   ? readWorkLyricLines(selectedWork.value) : lyricCues.value);
+const untimedText = computed(() => lyricCues.value.length ? "" : tab.value === "我的曲谱" ? selectedWork.value?.lyricText :
+  (customLyrics.value[songLyricsKey.value] ?? sourceLyrics.value)?.replace(/<br\s*\/?>/gi, "\n"));
+const mappedUnits = computed(() => tab.value === "我的曲谱" && selectedWork.value?.words.length ? lyricCues.value : tab.value === "手弹曲谱" && !customLyrics.value[songLyricsKey.value] ? timedUnits.value : []);
 function openLyrics() {
   halt();
   lyricError.value = "";
@@ -142,7 +169,7 @@ function openLyrics() {
     ? customLyrics.value[songLyricsKey.value] ??
       (timedLyrics.value.length ? formatLrc(timedLyrics.value) :
         sourceLyrics.value?.replace(/<br\s*\/?>/gi, "\n").trim() ?? "")
-    : formatLrc(displayedLyrics.value);
+    : selectedWork.value?.lyricText ?? formatLrc(displayedLyrics.value);
   lyricDialog.value?.showModal();
 }
 async function fillLyricDraft(event: Event) {
@@ -153,11 +180,28 @@ async function fillLyricDraft(event: Event) {
   lyricError.value = "";
   try {
     const source = await readLyricFile(file);
-    if (!parseLyrics(source, entries.value).length) throw Error("文件中没有可用歌词");
+    if (!source.trim() || hasTimes(source) && !parseLyrics(source, entries.value).length) throw Error("文件中没有可用歌词");
     lyricDraft.value = source;
   } catch (e) {
     lyricError.value = message(e);
   }
+}
+const marking = ref(false), marks = ref<LyricCue[]>([]), markLines = ref<string[]>([]);
+let markClock = 0;
+function stopMarking() { if (marking.value) halt(); marking.value = false; }
+async function startMarking() {
+  markLines.value = lyricDraft.value.split(/\r?\n/).map(s=>s.replace(/^(?:\[[^\]]+\]\s*)+/,"").trim()).filter(Boolean);
+  if (!markLines.value.length) { lyricError.value="先输入歌词，每行一句。"; return; }
+  const notes=entries.value.flatMap(e=>e.notes);
+  halt(); lyricError.value=""; marks.value=[]; marking.value=true; markClock=-1;
+  try { await play(notes,60,{start:0,end:notes.reduce((max,n)=>Math.max(max,n.beat+n.length),0)},false,
+    t=>{markClock=t;},()=>{marking.value=false; if(marks.value.length<markLines.value.length) lyricError.value="尚有未标记的歌词，请重新点拍。";},()=>instrument.value); }
+  catch(e){stopMarking();lyricError.value=message(e);}
+}
+function markLine() {
+  if (!marking.value || markClock<0 || (marks.value.at(-1)?.at ?? -1)>=markClock) return;
+  marks.value.push({at:markClock,text:markLines.value[marks.value.length]});
+  if(marks.value.length===markLines.value.length){lyricDraft.value=formatLrc(marks.value);stopMarking();}
 }
 async function saveLyrics() {
   if (savingLyrics.value) return;
@@ -166,10 +210,10 @@ async function saveLyrics() {
   const value = lyricDraft.value.trim();
   try {
     const lyrics = parseLyrics(value, entries.value);
-    if (value && !lyrics.length) throw Error("请输入歌词正文或带时间戳的 LRC 歌词");
+    if (value && hasTimes(value) && !lyrics.length) throw Error("请输入歌词正文或带时间戳的 LRC 歌词");
     if (tab.value === "我的曲谱") {
       if (!selectedWork.value) return;
-      await props.saveScore({ ...selectedWork.value, scoreLyrics: value ? lyrics : undefined });
+      await props.saveScore(editScoreLyrics(selectedWork.value, value, lyrics));
     } else {
       const updated = { ...customLyrics.value };
       if (value) updated[songLyricsKey.value] = value;
@@ -184,10 +228,10 @@ async function saveLyrics() {
     savingLyrics.value = false;
   }
 }
-const preferenceKey = "momo-music.perform.instrument";
+const preferenceKey = storageKey("perform.instrument");
 const savedInstrument = localStorage.getItem(preferenceKey);
 const instrument = ref<InstrumentId>(
-  resolveInstrument(savedInstrument ?? undefined),
+  resolveInstrument(props.practiceWork?.mood?.instrument ?? savedInstrument ?? undefined),
 );
 const instrumentName = computed(() =>
   instrument.value === defaultInstrument
@@ -207,6 +251,10 @@ async function changeInstrument(id: InstrumentId) {
     await prepareInstrument(id);
     if (request !== selection) return;
     instrument.value = id;
+    for (const [key, held] of heldKeys) {
+      held.release();
+      startHeldKey(held.pitch, key);
+    }
     localStorage.setItem(preferenceKey, id);
   } catch (e) {
     if (request === selection) instrumentError.value = message(e);
@@ -216,12 +264,19 @@ async function changeInstrument(id: InstrumentId) {
 }
 let sequence = 0;
 const timers = new Map<number, ReturnType<typeof setTimeout>>();
+const heldKeys = new Map<string, { pitch: number; release: () => void }>();
+function clearKeyHighlight(pitch: number) {
+  if (![...heldKeys.values()].some(key => key.pitch === pitch) && !timers.has(pitch)) pressed.value.delete(pitch);
+}
 function tap(pitch: number) {
   pressed.value.add(pitch);
   clearTimeout(timers.get(pitch));
   timers.set(
     pitch,
-    setTimeout(() => pressed.value.delete(pitch), 240),
+    setTimeout(() => {
+      timers.delete(pitch);
+      clearKeyHighlight(pitch);
+    }, 240),
   );
   strike(pitch, instrument.value).catch((e) => (error.value = message(e)));
 }
@@ -240,21 +295,51 @@ function keyboard(e: KeyboardEvent) {
   );
   if (k) {
     e.preventDefault();
-    performKey(k.pitch);
+    performKey(k.pitch, "key:" + e.code);
   }
 }
-function performKey(pitch: number) {
+function releaseKey(id: string) {
+  const key = heldKeys.get(id);
+  if (!key) return;
+  heldKeys.delete(id);
+  key.release();
+  clearKeyHighlight(key.pitch);
+}
+function keyup(event: KeyboardEvent) { releaseKey("key:" + event.code); }
+function releaseAllKeys() { for (const id of heldKeys.keys()) releaseKey(id); }
+function pointerKey(event: PointerEvent, pitch: number) {
+  if (event.button !== 0) return;
+  (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+  performKey(pitch, "pointer:" + event.pointerId);
+}
+function pointerEnd(event: PointerEvent) { releaseKey("pointer:" + event.pointerId); }
+function performKey(pitch: number, id?: string) {
+  if (id && heldKeys.has(id)) return;
   const matched = reader.value?.match(pitch);
   if (guardNotes.value && !matched) return;
   if (now.value) halt();
-  tap(pitch);
+  if (!id) { tap(pitch); return; }
+  pressed.value.add(pitch);
+  startHeldKey(pitch, id);
 }
-function halt() {
+function startHeldKey(pitch: number, id: string) {
+  const note = holdKey(pitch, instrument.value);
+  heldKeys.set(id, { pitch, release: note.release });
+  void note.ready.catch(reason => {
+    if (heldKeys.get(id)?.release === note.release) releaseKey(id);
+    error.value = message(reason);
+  });
+}
+function finishPlayback() {
   sequence++;
-  stop();
   now.value = "";
   time.value = 0;
   pressed.value.clear();
+}
+function halt() {
+  releaseAllKeys();
+  stop();
+  finishPlayback();
 }
 async function playReader() {
   const from = reader.value?.playbackStart() ?? 0;
@@ -298,9 +383,10 @@ async function playReader() {
         active = active.filter((n) => n.beat + n.length > b);
         pressed.value = new Set(active.map((n) => n.pitch));
       },
-      halt,
+      finishPlayback,
       () => instrument.value,
       vocal,
+      backingFor(score),
     );
   } catch (e) {
     if (sequence === rev) {
@@ -312,13 +398,13 @@ async function playReader() {
 const importing = ref(false);
 const transferInput = ref<HTMLInputElement>();
 const transferMenu = ref<HTMLDetailsElement>();
-function exportScore(extension: "mid" | "lrc") {
+function exportScore(extension: "mid" | "lrc" | "musicxml") {
   if (transferMenu.value) transferMenu.value.open = false;
   const score = selectedWork.value;
   if (!score) return;
   error.value = "";
   try {
-    const data = extension === "mid" ? exportMidi(score, lyricCues.value) : formatLrc(lyricCues.value);
+    const data = extension === "mid" ? exportMidi(score, lyricCues.value) : extension === "musicxml" ? vocalMusicXml(score) : formatLrc(displayedLyrics.value);
     downloadScoreFile(data, score.title, extension);
   } catch (e) {
     error.value = "导出失败 · " + message(e);
@@ -369,8 +455,8 @@ async function importFiles(files: File[]) {
     if (!score) throw Error("请先选择一份「我的曲谱」，或同时导入 MIDI");
     if (source !== undefined) {
       const lyrics = parseLyrics(source, readWorkScore(score));
-      if (!lyrics.length) throw Error("文件中没有可用歌词");
-      score = { ...score, scoreLyrics: lyrics };
+      if (!source.trim() || hasTimes(source) && !lyrics.length) throw Error("文件中没有可用歌词");
+      score = editScoreLyrics(score, source, lyrics);
     }
     await props.saveScore(score);
     savedId.value = score.id;
@@ -385,6 +471,8 @@ const previousVolume = getVolume();
 onMounted(() => {
   volume(1);
   window.addEventListener("keydown", keyboard);
+  window.addEventListener("keyup", keyup);
+  window.addEventListener("blur", releaseAllKeys);
   document.addEventListener("pointerdown", dismissTransfer);
 });
 onBeforeUnmount(() => {
@@ -392,6 +480,8 @@ onBeforeUnmount(() => {
   halt();
   volume(previousVolume);
   window.removeEventListener("keydown", keyboard);
+  window.removeEventListener("keyup", keyup);
+  window.removeEventListener("blur", releaseAllKeys);
   document.removeEventListener("pointerdown", dismissTransfer);
   timers.forEach((t) => clearTimeout(t));
 });
@@ -418,7 +508,8 @@ onBeforeUnmount(() => {
           class="white-key"
           :aria-label="k.name"
           :class="{ down: pressed.has(k.pitch) }"
-          @pointerdown="performKey(k.pitch)"
+          @pointerdown="pointerKey($event, k.pitch)" @pointerup="pointerEnd"
+          @pointercancel="pointerEnd" @lostpointercapture="pointerEnd"
           @keydown.enter="performKey(k.pitch)"
         >
           <span
@@ -440,7 +531,8 @@ onBeforeUnmount(() => {
               '%',
             width: (0.64 / white.length) * 100 + '%',
           }"
-          @pointerdown="performKey(k.pitch)"
+          @pointerdown="pointerKey($event, k.pitch)" @pointerup="pointerEnd"
+          @pointercancel="pointerEnd" @lostpointercapture="pointerEnd"
           @keydown.enter="performKey(k.pitch)"
         ></button>
       </div>
@@ -484,11 +576,17 @@ onBeforeUnmount(() => {
         </button>
       </div>
       <div v-if="tab === '我的曲谱' || entries.length" class="score-actions">
+        <small>{{ mappedUnits.length ? '逐字已对齐' : lyricCues.length ? '已按时间标记' : '未校准' }}{{ tab === '手弹曲谱' && catalog[manual].kind === '键位谱' ? ' · 自由练习谱' : '' }}</small>
+        <span v-if="showingPractice" class="practice-lyric-label">原创练习词</span>
+        <button v-if="tab === '手弹曲谱' && practice?.source" class="score-lyrics-edit" type="button" @click="openLyricSource">
+          {{ practice.direct ? "查看原版" : "查找原版" }}
+        </button>
         <details v-if="tab === '我的曲谱'" ref="transferMenu" class="score-transfer" @keydown.esc.stop="transferMenu && (transferMenu.open = false)">
           <summary>导入 / 导出</summary>
           <div class="score-transfer-actions">
             <button type="button" :disabled="importing" @click="selectFiles">导入 MIDI / 歌词…</button>
             <button type="button" :disabled="!selectedWork" @click="exportScore('mid')">导出 MIDI（含歌词）</button>
+            <button type="button" :disabled="!selectedWork?.words.length" @click="exportScore('musicxml')">导出人声谱（MusicXML）</button>
             <button type="button" :disabled="!lyricCues.length" @click="exportScore('lrc')">导出歌词（LRC）</button>
           </div>
         </details>
@@ -500,8 +598,9 @@ onBeforeUnmount(() => {
     </div>
     <ManualScore
       v-if="entries.length"
-      :lyrics="displayedLyrics"
+      :lyrics="displayedLyrics" :units="mappedUnits" :plain-text="untimedText"
       :show-lyrics="true"
+      fit-height
       ref="reader"
       :entries="entries"
       :show-keys="showKeys"
@@ -511,7 +610,7 @@ onBeforeUnmount(() => {
       @stop="now && halt()"
     />
     <dialog ref="lyricDialog" class="dialog lyric-dialog" aria-labelledby="lyric-dialog-title"
-      @cancel="savingLyrics && $event.preventDefault()">
+      @close="stopMarking" @cancel="savingLyrics && $event.preventDefault()">
       <form @submit.prevent="saveLyrics">
         <div class="heading">
           <h2 id="lyric-dialog-title">歌词</h2>
@@ -520,6 +619,8 @@ onBeforeUnmount(() => {
         <p class="lyric-dialog-song">{{ readerTitle }}</p>
         <textarea v-model="lyricDraft" aria-label="歌词正文" autofocus :disabled="savingLyrics"
           placeholder="每行一句，或粘贴带时间戳的 LRC。留空恢复原有歌词。" />
+        <div class="actions"><button type="button" @click="marking ? stopMarking() : startMarking()">{{ marking ? '停止点拍' : '听谱标记句首' }}</button>
+          <button v-if="marking" type="button" @click="markLine">标记第 {{ marks.length + 1 }} 句 · {{ markLines[marks.length] }}</button></div>
         <p v-if="lyricError" role="alert">{{ lyricError }}</p>
         <div class="actions">
           <button type="button" :disabled="savingLyrics" @click="lyricFileInput?.click()">导入歌词文件…</button>

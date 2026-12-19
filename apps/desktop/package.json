@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vite --port 1420 --strictPort",
+    "dev": "vite",
     "build": "vue-tsc --noEmit && vite build",
     "tauri": "tauri"
   },

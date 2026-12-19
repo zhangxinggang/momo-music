@@ -12,11 +12,29 @@ import {
   pitchOf,
   seconds,
 } from "./index.ts";
-import { composeMoodScore, moodPrompt, newMoodWork, parseMoodScore, planMoodScore } from "./mood.ts";
-import { curveHeight, moodBandPlacement, moodCubics, moodInputSignature, moodTimeline } from "./mood-curve.ts";
+import { composeMoodScore, moodPrompt, newMoodWork, parseMoodScore, planMoodScore, previewMoodBpm } from "./mood.ts";
+import { curveHeight, moodBandPlacement, moodCubics, moodInputSignature, moodTimeline, reorderMoodBands } from "./mood-curve.ts";
+import { composeLyricScore, lyricScorePrompt, parseLyricScore, parsePolishedLyrics, planLyricScore, polishLyricPrompt } from "./lyric-score.ts";
 import { fitSongLyrics, localSongLyrics, parseSongLyrics, planLyrics, songLyricPrompt, suppliedLyricLines } from "./lyrics.ts";
 import { singingSegments } from "./singing.ts";
 import keyboard from "../../src/config/notes.js";
+import manualCatalog from "../../src/config/scoremanual.js";
+import xmlCatalog from "../../src/config/scorexml.js";
+import midiCatalog from "../../src/config/scoremidi.js";
+import numberedCatalog from "../../src/config/scorenum.js";
+import { practiceLyric } from "../../apps/desktop/src/practice-lyrics.ts";
+import { publicDomainLyrics } from "../../apps/desktop/src/public-domain-lyrics.ts";
+
+test("vocal MusicXML spells a five-sixteenth hold with a tie and a single lyric", () => {
+  const work = newWork();
+  work.bars = 1;
+  work.notes = [{ id: "held", track: work.tracks[0].id, beat: 0, length: 1.25, pitch: 60, velocity: .7 }];
+  work.words = [{ id: "syllable", text: "灯", notes: ["held"] }];
+  const xml = vocalMusicXml(work);
+  assert.match(xml, /<duration>480<\/duration><tie type="start"\/><voice>1<\/voice><type>quarter<\/type>/);
+  assert.match(xml, /<duration>120<\/duration><tie type="stop"\/><voice>1<\/voice><type>16th<\/type>/);
+  assert.equal(xml.split("<text>灯</text>").length - 1, 1);
+});
 
 test("curve score rejects out-of-range notes and keeps stable lyric references", () => {
   const w = newWork(),
@@ -246,15 +264,15 @@ test("pop arrangements have a distinct chorus and every note has a real hand-pla
   assert.ok(short.notes.length && short.notes.every(note => note.beat + note.length <= short.bars * 4));
 });
 
-test("model and local lyrics follow score phrases and reuse the same words at each chorus", () => {
+test("model and local lyrics reuse the hook, then answer it in the final chorus", () => {
   const work = newMoodWork("acoustic_piano");
   const score = composeMoodScore(work.mood, work.tracks[0].id, "深夜");
   const slots = planLyrics(score.notes, score.sections);
   const context = { bpm: score.bpm, key: score.key, scene: "深夜独处" };
   const request = JSON.parse(songLyricPrompt(slots, "写歌词", context).split("\n").at(-1));
-  assert.equal(request.phrases.filter(phrase => phrase.role === "chorus").length, 2);
+  assert.equal(request.phrases.filter(phrase => phrase.role === "chorus").length, 5);
   assert.equal(request.form.filter(section => section.role === "chorus").length, 3);
-  assert.ok(request.form.filter(section => section.role === "chorus").every(section => section.slots.length <= 2));
+  assert.ok(request.form.filter(section => section.role === "chorus").every(section => section.slots.length === 4));
   assert.ok(request.phrases.filter(phrase => phrase.role === "chorus").every(phrase => phrase.endingBeat <= 8));
   assert.deepEqual(request.form.flatMap(section => section.slots), slots.map(slot => slot.id));
   assert.throws(() => parseSongLyrics('{"lines":[]}', slots), /缺少/);
@@ -290,10 +308,10 @@ test("model and local lyrics follow score phrases and reuse the same words at ea
   }
   const chapter = (role, section) => slots.filter(slot => slot.role === role && slot.section === section)
     .map(slot => local.get(slot.id));
-  assert.ok(chapter("verse", 1).includes("我照旧摆两杯"));
-  assert.ok(chapter("verse", 2).includes("也曾独自等我"));
+  assert.ok(chapter("verse", 1).includes("我照旧在桌上摆了两杯"));
+  assert.ok(chapter("verse", 2).includes("轮到我等你才明白"));
   assert.ok(chapter("bridge", 1).includes("你累了吗"));
-  assert.ok(chapter("outro", 1).includes("下楼赴约"));
+  assert.ok(chapter("outro", 1).includes("这次我下楼去接你"));
   const completeVocal = singingSegments({ ...score, words: fitSongLyrics(slots, local).words });
   assert.ok(completeVocal.length > 10);
   assert.ok(completeVocal.at(-1).time[1] > 160_000 && completeVocal.at(-1).time[1] <= 180_000);
@@ -309,8 +327,8 @@ test("local lyrics keep the turning point in short arrangements and let extended
   const short = composeMoodScore({ ...work.mood, durationSeconds: 30 }, work.tracks[0].id, intent);
   const shortSlots = planLyrics(short.notes, short.sections);
   const shortLyrics = fitSongLyrics(shortSlots, localSongLyrics(shortSlots, intent, context));
-  assert.ok(shortLyrics.lines.includes("你把车票折好"));
-  assert.ok(shortLyrics.lines.includes("旧票写新门牌"));
+  assert.ok(shortLyrics.lines.includes("你把车票折成一扇门"));
+  assert.ok(shortLyrics.lines.includes("旧票背面写着新门牌"));
   assert.equal(shortLyrics.lines.at(-1), "把票收好");
   const sparse = shortSlots.map(slot => ({ ...slot, notes: slot.notes.slice(0, 3) }));
   const sparseLyrics = fitSongLyrics(sparse, localSongLyrics(sparse, intent, context));
@@ -321,8 +339,8 @@ test("local lyrics keep the turning point in short arrangements and let extended
   const long = composeMoodScore({ ...work.mood, durationSeconds: 600 }, work.tracks[0].id, intent);
   const longSlots = planLyrics(long.notes, long.sections);
   const longLyrics = fitSongLyrics(longSlots, localSongLyrics(longSlots, intent, context));
-  assert.equal(longLyrics.lines.filter(line => line === "你把车票折好").length, 1);
-  assert.equal(longLyrics.lines.filter(line => line === "按新门铃").length, 1);
+  assert.equal(longLyrics.lines.filter(line => line === "你把车票折成一扇门").length, 1);
+  assert.equal(longLyrics.lines.filter(line => line === "家里还有没有姜").length, 1);
   assert.equal(longLyrics.words.map(word => word.text).join(""), longLyrics.lines.join("\n"));
 });
 
@@ -367,4 +385,207 @@ test("a faster arrangement keeps the requested duration and moves note and voice
   assert.equal(extra, undefined);
   assert.equal(segment.note_pitch, "60 67 0");
   assert.equal(segment.duration, "0.420 0.420 0.120");
+});
+
+test("pop generation fixes its BPM before the model request and uses denser offbeat phrasing", () => {
+  const { mood, tracks } = newMoodWork("acoustic_piano");
+  const pop = planMoodScore(mood, "");
+  const slow = planMoodScore(mood, "88 BPM");
+  assert.equal(pop.bpm, 116);
+  assert.equal(slow.bpm, 88);
+  assert.equal(pop.groove, "pop");
+  assert.equal(slow.groove, "soft");
+  const popScore = composeMoodScore(mood, tracks[0].id, "", pop);
+  const slowScore = composeMoodScore(mood, tracks[0].id, "88 BPM", slow);
+  const chorus = score => {
+    const { start } = score.sections.find(section => section.role === "chorus");
+    return score.notes.filter(note => note.beat >= start && note.beat < start + 8);
+  };
+  assert.ok(chorus(popScore).length > chorus(slowScore).length);
+  assert.ok(chorus(popScore).some(note => note.beat % 4 === 1.5));
+  mood.tempoMultiplier = 1.5;
+  assert.equal(previewMoodBpm(mood, ""), 174.66666666666666);
+  const faster = planMoodScore(mood, "");
+  const sent = JSON.parse(moodPrompt(mood, "", "钢琴", false, faster).split("\n").at(-1));
+  assert.equal(sent.bpm, previewMoodBpm(mood, ""));
+  assert.equal(sent.groove, "pop");
+});
+
+test("reordering mood bands moves their labels through fixed vertical slots", () => {
+  const bands = [
+    { categoryId: "sad", low: .1, high: .3 }, { categoryId: "calm", low: .4, high: .6 },
+    { categoryId: "happy", low: .7, high: .9 },
+  ];
+  const result = reorderMoodBands(bands, "sad", "happy");
+  assert.deepEqual(result.map(band => band.categoryId), ["sad", "happy", "calm"]);
+  assert.deepEqual(result.map(band => band.low), [.7, .4, .1]);
+  assert.equal(bands[0].low, .1);
+  assert.equal(reorderMoodBands(bands, "sad", "sad"), undefined);
+});
+
+test("singing connects short in-line releases while keeping lyric pauses and exact onsets", () => {
+  const notes = [{ id: "a", beat: 1, length: .7, pitch: 62 }, { id: "b", beat: 2, length: .7, pitch: 67 },
+    { id: "c", beat: 3, length: 1, pitch: 64 }];
+  const [segment] = singingSegments({ bpm: 120, bars: 1, notes, words: [
+    { text: "清", notes: ["a"] }, { text: "风\n", notes: ["b"] }, { text: "来", notes: ["c"] },
+  ] });
+  assert.equal(segment.note_pitch, "0 62 67 0 64");
+  assert.equal(segment.duration, "0.120 0.500 0.360 0.140 0.500");
+});
+
+test("lyric-first composition preserves line order and binds each unit to a sung onset", () => {
+  const work = newMoodWork("acoustic_piano");
+  work.mood.durationSeconds = 36;
+  const text = "我推开窗\n听见小雨\n\n雨落在掌心";
+  const polish = JSON.parse(polishLyricPrompt(text, "强调转场", "雨后").split("\n").at(-1));
+  assert.ok(polish.craft.some(rule => rule.includes("转场")));
+  assert.equal(parsePolishedLyrics(JSON.stringify({ lines: text.split("\n") })), text);
+  const plan = planLyricScore(work.mood, text, "");
+  const local = composeLyricScore(plan, work.tracks[0].id);
+  const prompt = JSON.parse(lyricScorePrompt(plan, "", "").split("\n").at(-1));
+  const reply = { key: "C 大调", interpretation: "围绕雨水的动作", phrases: prompt.phrases.map(phrase => ({
+    id: phrase.id, notes: Array.from({ length: phrase.units }, (_, unit) => [unit * .5, 60 + unit, .5, .7]),
+  })) };
+  const model = parseLyricScore(JSON.stringify(reply), plan, work.tracks[0].id);
+  for (const score of [local, model]) {
+    assert.equal(seconds(score), 36);
+    assert.equal(score.words.map(word => word.text).join(""), text.replace("\n\n", "\n"));
+    assert.equal(score.words.length, 13);
+    assert.ok(singingSegments(score).length);
+  }
+  reply.phrases[0].notes.pop();
+  assert.throws(() => parseLyricScore(JSON.stringify(reply), plan, work.tracks[0].id), /不一致/);
+});
+
+test("a returning lyric refrain keeps its role, pitch and rhythm after verse two", () => {
+  const work = newMoodWork("acoustic_piano");
+  work.mood.durationSeconds = 32;
+  const plan = planLyricScore(work.mood, "锅里还温着汤\n\n等你推开那扇窗\n\n楼上有脚步响\n\n等你推开那扇窗", "120 BPM");
+  const score = composeLyricScore(plan, "vocal");
+  assert.deepEqual(score.sections.map(s => s.role), ["verse", "chorus", "verse", "chorus"]);
+  const pattern = s => score.notes.filter(n => n.beat >= s.start && n.beat < s.end)
+    .map(n => [n.beat - s.start, n.pitch, n.length]);
+  assert.deepEqual(pattern(score.sections[1]), pattern(score.sections[3]));
+});
+
+test("each score in the hand-play catalog has a lyric display source", () => {
+  const catalog = [...manualCatalog, ...xmlCatalog, ...midiCatalog, ...numberedCatalog];
+  const existing = new Set(manualCatalog.filter(item => item.lyrics?.trim()).map(item => item.name.trim()));
+  for (const { name } of catalog) {
+    const title = name.trim();
+    assert.ok(existing.has(title) || publicDomainLyrics.has(title) || practiceLyric(title)?.text, title);
+  }
+});
+import { calibratedScore } from "../../apps/desktop/src/calibrated-scores.ts";
+import { chorusExcerpt } from "../../apps/desktop/src/chorus-excerpt.ts";
+import { vocalMusicXml } from "../../apps/desktop/src/vocal-xml.ts";
+import { editScoreLyrics, workUnitCues } from "./lyric-timing.ts";
+import { exportMidi, parseLyrics } from "../../apps/desktop/src/score-files.ts";
+import { createRequire } from "node:module";
+const {parseMidi} = createRequire(new URL("../../apps/desktop/package.json",import.meta.url))("midi-file");
+test("new melody presets differ at the same tempo and retain ordered positive durations",()=>{
+  const work=newMoodWork("acoustic_piano"), samples=[];
+  for(const style of ["ballad","pop","dance"]){
+    for(const gridMode of ["practice","production"]){
+      Object.assign(work.mood,{style,gridMode,durationSeconds:60});
+      const p=planMoodScore(work.mood,"112 BPM"),s=composeMoodScore(work.mood,"t","112 BPM",p);
+      assert.equal(s.bpm,112);
+      const lp=planLyricScore(work.mood,"音量再大一点\n刚好听见你\n\n下一拍给我","112 BPM");
+      const ls=composeLyricScore(lp,"t");
+      for(const score of [s,ls]) assert.ok(score.notes.every((n,i,ns)=>n.length>0&&n.beat%p.grid===0&&(!i||ns[i-1].beat+ns[i-1].length<=n.beat+1e-8)),style+"/"+gridMode);
+      if(gridMode==="production") samples.push(s.notes.map(n=>n.beat).join(","));
+      if(style==="dance" && gridMode==="production") assert.ok(s.notes.some(n=>n.beat%0.5!==0));
+    }
+  }
+  assert.equal(new Set(samples).size,3);
+});
+test("edits, changing tempo, MIDI, MusicXML and the short audition share the lyric anchors",()=>{
+  const w=newMoodWork("acoustic_piano");w.bpm=120;w.bars=4;
+  w.sections=[{role:"intro",start:0,end:4},{role:"chorus",start:4,end:16}];
+  w.notes=[0,4,5,8,9,12].map((beat,i)=>({beat,id:"n"+i,track:w.tracks[0].id,pitch:60+i,length:1,velocity:.8}));
+  w.words=[{text:"你",notes:["n1","n2"]},{text:"来\n",notes:["n3"]},{text:"这",notes:["n4"]},{text:"里",notes:["n5"]}];
+  w.vocal={id:"old",durationMs:8000,voiceName:"old"};
+  const changed=editScoreLyrics(w,"你来\n那边",[]);
+  assert.deepEqual(changed.words.slice(0,2),w.words.slice(0,2));
+  assert.deepEqual(changed.words.slice(-2).map(x=>x.text),["那","边"]);
+  assert.equal(changed.vocal,undefined);assert.equal(changed.scoreLyrics,undefined);
+  for(const bpm of [90,120]){
+    changed.bpm=bpm;const cues=workUnitCues(changed),seg=singingSegments(changed);
+    assert.equal(cues[0].at,4*60/bpm);
+    let starts=[];for(const s of seg){let at=s.time[0];s.note_type.split(" ").forEach((type,i)=>{if(type==="2")starts.push(at);at+=Number(s.duration.split(" ")[i])*1000;});}
+    assert.ok(starts.every((at,i)=>Math.abs(at-cues[i].at*1000)<=10.1));
+    const midi=parseMidi(exportMidi(changed,cues));let tick=0;const ticks=[];
+    for(const e of midi.tracks[0]){tick+=e.deltaTime;if(e.type==="lyrics")ticks.push(tick);}
+    assert.deepEqual(ticks,[4,8,9,12].map(b=>b*480));
+    const xml=vocalMusicXml(changed);assert.ok(xml.includes("<extend/>") && !xml.includes("<text>里</text>") && xml.includes("<text>边</text>"));
+    assert.equal((xml.match(/<measure number=/g)||[]).length,4);
+    const clip=chorusExcerpt(changed);assert.equal(clip.notes[0].beat,0);assert.equal(clip.bars,2);
+    assert.ok(clip.words.every(w=>w.notes.every(id=>clip.notes.some(n=>n.id===id))));
+  }
+});
+test("timed practice arrangements follow sung units and plain text never fabricates sync",()=>{
+  assert.deepEqual(parseLyrics("头一句\n下一句",[{at:0,gap:0,notes:[{beat:0,length:1}]}]),[]);
+  assert.deepEqual(parseLyrics("[00:03.250]进来",[]),[{at:3.25,text:"进来"}]);
+  for(const [title,count] of [["祝你生日快乐",25],["小星星",42]]){
+    const s=calibratedScore(title);assert.equal(s.units.length,count);assert.equal(s.notes.length,count);
+    assert.deepEqual(s.notes.map(n=>n.beat),s.units.map(u=>u.at));
+    assert.ok(s.notes.some(n=>n.length!==s.notes[0].length));
+  }
+});
+test("explicit tempo survives a partial final measure in both composition paths",()=>{
+  const w=newMoodWork("acoustic_piano"); w.mood.durationSeconds=17;
+  const p=planMoodScore(w.mood,"来一首117 BPM的舞曲");
+  const score=composeMoodScore(w.mood,"v","来一首117 BPM的舞曲",p);
+  const lyric=composeLyricScore(planLyricScore(w.mood,"耳机给我\n一边就好","117 bpm"),"v");
+  for(const s of [score,lyric]){
+    assert.equal(s.bpm,117);assert.equal(seconds(s),17);
+    assert.ok(s.notes.every(n=>n.beat+n.length<=s.bars*4+1e-8));
+  }
+});
+test("legacy practice edits preserve the edited text and retire obsolete vocal takes",async()=>{
+  const {migrateLyricLayers}=await import("./lyric-timing.ts");
+  const w=newWork(),notes=[0,1].map((beat,i)=>({beat,id:String(i),pitch:60,length:1,velocity:.6,track:w.tracks[0].id}));
+  Object.assign(w,{notes,words:[{text:"原",notes:["0"]},{text:"词",notes:["1"]}],scoreLyrics:[{at:0,text:"新词"}],vocal:{id:"old"}});
+  const edited=migrateLyricLayers(w);assert.equal(edited.words.map(w=>w.text).join(""),"新词");assert.equal(edited.vocal,undefined);
+  w.scoreLyrics=[{at:20,text:"留住文字"}];const pending=migrateLyricLayers(w);
+  assert.equal(pending.lyricText,"留住文字");assert.deepEqual(pending.previousLyricWords,w.words);
+});
+
+test("generated Mandarin line sustains through instrumental releases without moving a syllable", () => {
+  const notes = [[0,64,.5],[1.5,67,.275],[3,72,.55],[5,69,.275],[6.5,71,.275]].map(([beat,pitch,length],i)=>({id:String(i),track:"lead",beat,pitch,length}));
+  const words = [..."我还在等你"].map((text,i)=>({text,notes:[String(i)]}));
+  const work = {bpm:116,bars:2,mood:{snapshot:{}},notes,words};
+  const segments = singingSegments(work);
+  assert.equal(segments.length,1);
+  assert.equal(segments[0].text,"我 还 在 等 你 <SP>");
+  const starts = [segments[0].time[0]];
+  for (const d of segments[0].duration.split(" ")) starts.push(starts.at(-1)+Math.round(Number(d)*1000));
+  assert.deepEqual(starts.slice(0,5),notes.map(n=>Math.round(n.beat*60000/116/20)*20));
+  assert.equal(starts.at(-1),segments[0].time[1]);
+  assert.deepEqual(notes.map(n=>n.length),[.5,.275,.55,.275,.275]);
+  // Keep an instrumental answer, punctuation and unmarked long breaks intact.
+  for (const version of [
+    {...work,notes:[...notes,{id:"fill",track:"lead",beat:.75,pitch:55,length:.5}]},
+    {...work,words:[{...words[0],text:"我，"},...words.slice(1)]},
+    {...work,words:[{...words[0],text:"我\n"},...words.slice(1)]},
+    {...work,notes:notes.map((n,i)=>i?{...n,beat:n.beat+2}:n),bars:3},
+    {...work,mood:undefined},
+  ]) assert.match(singingSegments(version)[0].text,/^我 <SP>/);
+});
+
+test("sung written duration and same-pitch melisma survive instrumental articulation", () => {
+  const notes = [0,1,2].map((beat,i)=>({id:String(i),track:"lead",beat,pitch:64,length:.5,instrumentGate:.5}));
+  const s = singingSegments({bpm:120,bars:1,notes,words:[{text:"来",notes:["0","1"]},{text:"来",notes:["2"]}]})[0];
+  assert.equal(s.text,"来 来 <SP>");
+  assert.equal(s.duration,"1.000 0.500 0.120");
+  const changed=singingSegments({bpm:120,bars:1,notes:notes.map((n,i)=>i==1?{...n,pitch:67}:n),words:[{text:"来",notes:["0","1","2"]}]})[0];
+  assert.equal(changed.note_type,"2 3 3 1");
+});
+
+test("a backing onset on the same track never cuts an already written sustained syllable", () => {
+  const score = {bpm:120,bars:1,notes:[
+    {id:"held",track:"keys",beat:0,pitch:67,length:2},
+    {id:"harmony",track:"keys",beat:1,pitch:55,length:1},
+  ],words:[{text:"来",notes:["held"]}]};
+  assert.equal(singingSegments(score)[0].duration,"1.000 0.120");
 });

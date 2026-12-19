@@ -1,5 +1,5 @@
 import { pinyin } from "pinyin-pro";
-import { LyricResponseError, seconds, type Note, type Work } from "@momo/music-core";
+import { lyricUnits, LyricResponseError, seconds, type Note, type Work } from "@momo/music-core";
 import { mandarinTones } from "#soulx-tones";
 
 export type SingingSegment = {
@@ -21,6 +21,8 @@ type Event = {
   phoneme: string;
   type: 1 | 2 | 3; // Rest, syllable onset, or another note on the same syllable.
   phraseEnd?: boolean;
+  lastOnset?: number;
+  track?: string;
 };
 
 const silence = (start: number, end: number): Event =>
@@ -42,10 +44,29 @@ export function mandarinPhones(text: string) {
   });
 }
 
-export function singingSegments(work: Pick<Work, "bpm" | "bars" | "notes" | "words">): SingingSegment[] {
+export function singingSegments(work: Pick<Work, "bpm" | "bars" | "notes" | "words" | "mood">): SingingSegment[] {
   const beatMs = 60_000 / work.bpm;
   const scoreEnd = Math.floor(seconds(work) * 1000 / frameMs + 1e-7) * frameMs;
   const noteById = new Map(work.notes.map(note => [note.id, note]));
+  const generated = !!work.mood?.snapshot;
+  const heldGap = generated ? Math.min(1000, 1.8 * beatMs) : 220;
+  const bound = new Set(work.words.filter(w => w.text.trim()).flatMap(w => w.notes));
+  const unsungByTrack = new Map<string, number[]>();
+  for (const n of work.notes) if (!bound.has(n.id)) {
+    const times = unsungByTrack.get(n.track) ?? [];
+    times.push(onFrame(n.beat * beatMs));
+    unsungByTrack.set(n.track, times);
+  }
+  for (const times of unsungByTrack.values()) times.sort((a,b) => a-b);
+  function nextInstrumental(track: string, start: number) {
+    const times = unsungByTrack.get(track) ?? [];
+    let low = 0, high = times.length;
+    while (low < high) {
+      const mid = (low + high) >>> 1;
+      if (times[mid] <= start) low = mid + 1; else high = mid;
+    }
+    return times[low] ?? Infinity;
+  }
   const groups = work.words.flatMap(word => {
     const onsets = new Map<number, Note>();
     for (const id of word.notes) {
@@ -57,32 +78,42 @@ export function singingSegments(work: Pick<Work, "bpm" | "bars" | "notes" | "wor
     const lyrics = word.text.replace(/[\s\p{P}]/gu, "");
     if (!notes.length || !lyrics) return [];
     if (/[^\p{Script=Han}]/u.test(lyrics)) throw Error("当前歌手支持普通话歌词。请使用汉字配词。");
-    return [{ notes, lyrics: [...lyrics], phraseEnd: word.text.includes("\n") }];
+    const breaks = lyricUnits(word.text).filter(u => /\p{Script=Han}/u.test(u))
+      .map(u => /[\n，。！？；、：,.!?;:…]/u.test(u));
+    return [{ notes, lyrics: [...lyrics], breaks, phraseEnd: word.text.includes("\n") }];
   }).sort((a, b) => a.notes[0].beat - b.notes[0].beat);
 
   const phones = mandarinPhones(groups.map(group => group.lyrics.join("") + (group.phraseEnd ? "\n" : "")).join(""));
 
   let offset = 0;
-  const events = groups.flatMap(({ notes, lyrics, phraseEnd }, groupIndex) => {
+  const raw = groups.flatMap(({ notes, lyrics, breaks }, groupIndex) => {
     const units = lyrics.map((text, index) => ({
-      text, phoneme: phones[offset + index],
+      text, phoneme: phones[offset + index], phraseEnd: breaks[index],
     }));
     offset += units.length;
     const nextGroup = groups[groupIndex + 1]?.notes[0].beat ?? Infinity;
     const phrase = notes.flatMap((note, i): Event[] => {
       const start = onFrame(note.beat * beatMs);
       const limit = Math.min(scoreEnd, onFrame(Math.min(notes[i + 1]?.beat ?? Infinity, nextGroup) * beatMs));
-      const originalEnd = onFrame((note.beat + note.length) * beatMs);
+      const gate = note.instrumentGate;
+      const written = gate && gate > 0 && gate < 1 ? note.length / gate : note.length;
+      const playedEnd = onFrame((note.beat + note.length) * beatMs);
+      const originalEnd = Math.max(playedEnd,
+        Math.min(nextInstrumental(note.track, start), onFrame((note.beat + written) * beatMs)));
       const first = Math.floor(i * units.length / notes.length);
       if (units.length <= notes.length) {
         const previous = Math.floor((i - 1) * units.length / notes.length);
         const priorNote = notes[i - 1];
-        const continued = first === previous && (note.beat - priorNote.beat - priorNote.length) * beatMs <= 80;
+        const continued = first === previous && note.track === priorNote.track &&
+          nextInstrumental(note.track, onFrame(priorNote.beat * beatMs)) >= start &&
+          onFrame((note.beat - priorNote.beat - priorNote.length / (priorNote.instrumentGate || 1)) * beatMs) <= heldGap;
         const minimum = (continued ? 2 : 3) * frameMs;
         const end = Math.min(limit, Math.max(originalEnd, start + minimum));
         if (end - start < minimum)
           throw Error("有音符太短，无法清晰演唱。请延长音符或减少歌词。");
-        return [{ ...units[first], start, end, pitch: note.pitch, type: continued ? 3 : 2 }];
+        const lastOfUnit = i + 1 === notes.length || Math.floor((i + 1) * units.length / notes.length) !== first;
+        return [{ ...units[first], track: note.track, phraseEnd: lastOfUnit && breaks[first],
+          start, end, pitch: note.pitch, type: continued ? 3 : 2 }];
       }
       const assigned = units.slice(first, Math.floor((i + 1) * units.length / notes.length));
       const minimum = assigned.length * 3 * frameMs;
@@ -92,13 +123,30 @@ export function singingSegments(work: Pick<Work, "bpm" | "bars" | "notes" | "wor
         ...unit,
         start: start + onFrame(index * (end - start) / assigned.length),
         end: start + onFrame((index + 1) * (end - start) / assigned.length),
-        pitch: note.pitch,
+        pitch: note.pitch, track: note.track,
         type: 2,
       }));
     });
-    if (phrase.length) phrase.at(-1)!.phraseEnd = phraseEnd;
     return phrase;
   });
+
+  // Merge the release gaps between syllables of one line into a connected vocal
+  // phrase. The next syllable still starts on its original score onset.
+  const events: Event[] = [];
+  for (const next of raw) {
+    const previous = events.at(-1);
+    if (!previous) { events.push(next); continue; }
+    const gap = next.start - previous.end;
+    if (!previous.phraseEnd && previous.track === next.track && gap > 0 && gap <= heldGap &&
+        nextInstrumental(previous.track!, previous.lastOnset ?? previous.start) >= next.start) previous.end = next.start;
+    // Repeating the same conditioning token can re-articulate a held vowel.
+    // Separate lyric units always get their own onset, even for identical words.
+    if (next.type === 3 && previous.pitch === next.pitch && previous.end === next.start) {
+      previous.end = next.end;
+      previous.phraseEnd = next.phraseEnd;
+      previous.lastOnset = next.start;
+    } else events.push(next);
+  }
 
   const segments: SingingSegment[] = [];
   let start = 0;
@@ -107,7 +155,9 @@ export function singingSegments(work: Pick<Work, "bpm" | "bars" | "notes" | "wor
     const current = events[i];
     const next = events[i + 1];
     const gap = next ? next.start - current.end : Infinity;
-    const breath = current.phraseEnd && gap >= 200 && current.end - events[start].start >= 3200;
+    // Keep two short lines in one take so the singer can carry tone and energy
+    // through the notated breath. Long instrumental gaps still split below.
+    const breath = current.phraseEnd && gap >= 200 && current.end - events[start].start >= 6500;
     if (next && !breath && gap < 650 &&
         (next.end - events[start].start <= 12_000 || next.type === 3)) continue;
     const line = events.slice(start, i + 1);

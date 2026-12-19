@@ -1,4 +1,6 @@
 import { clamp, newWork, parseModelResult, pitchOf, uid, type MoodDraft, type MoodPoint, type Note, type ScoreSection, type SectionRole } from "@momo/music-core";
+import { applyRequestedKey, applyPop, popPrompt, profileFor } from "@momo/music-core/pop";
+import { newBand } from "@momo/music-core/arrangement";
 import { curveHeight, moodCubics, moodTimeline, overlappingMood } from "@momo/music-core/mood-curve";
 
 export const defaultMoodDuration = 180;
@@ -14,7 +16,7 @@ export const handPlayHigh = 76;
 
 export function newMoodWork(instrument: string) {
   const work = newWork();
-  work.mood = { curve: [], scene: "", durationSeconds: defaultMoodDuration, instrument };
+  work.mood = { curve: [], scene: "", durationSeconds: defaultMoodDuration, band: newBand(), instrument };
   return work;
 }
 
@@ -45,10 +47,10 @@ function describeCurve(curve: MoodPoint[]) {
   ]);
 }
 
-type MoodInput = Pick<MoodDraft, "curve" | "scene" | "durationSeconds" | "tempoMultiplier" | "categories" | "bands">;
+type MoodInput = Pick<MoodDraft, "curve" | "scene" | "durationSeconds" | "tempoMultiplier" | "pop" | "style" | "gridMode" | "categories" | "bands">;
 
 export function moodTempoMultiplier(value: number | undefined) {
-  return value === undefined || !Number.isFinite(value) ? 1 : clamp(value, 1, maxMoodTempoMultiplier);
+  return value === undefined || !Number.isFinite(value) ? 1 : clamp(Math.round(value * 20) / 20, 1, maxMoodTempoMultiplier);
 }
 
 export function moodPrompt(draft: MoodInput, intent: string, instrument: string, retry = false, plan?: MoodScorePlan) {
@@ -63,15 +65,16 @@ export function moodPrompt(draft: MoodInput, intent: string, instrument: string,
           endBeat: round(Math.min(section.end, interval.end * total)), from: round(interval.from), to: round(interval.to),
           low: round(interval.low), high: round(interval.high) })),
     }));
-    return (retry ? "上次回复无法排谱。逐一补齐 sections 中的 id，返回完整 JSON。\n" : "") +
+    return popPrompt(plan.pop) + (retry ? "上次回复无法排谱。逐一补齐 sections 中的 id，返回完整 JSON。\n" : "") +
       `为心情速写创作可手弹、可演唱的原创中文流行主旋律。输入 sections 给出实际段落、绝对拍位和这段旋律需要表达的情绪。按每个 id 写一个可以重复和发展的乐句，副歌回归同一个主题，按本次情绪写变奏。
 情绪名称决定表达方向。curve 是 [相对时间,起伏]，两值均为 0–1。没有 emotion 的区间按走势、峰谷、场景和描述处理，未绘制的部分顺接上下文。根据各段调整音区、节奏疏密、时值、留白和力度。短暂跨区可用重音或转折表现。保留统一调性和可辨认的主题。
-仅返回 {"key":"C 大调","interpretation":"一句中文音乐解读","sections":[{"id":"section-1","notes":[[0,60,1,0.55]]}]}，为输入中每个 id 返回且只返回一个段落。示例仅展示格式。每个音符为 [相对拍位,MIDI 音高,时值,力度]。拍位从该乐句的 0 起算，第一小节有音，拍位与时值为 0.5 的倍数且总和不超过 min(16,段落拍数)。音高 ${handPlayLow}–${handPlayHigh}，力度 (0,1]，单声部。主歌每 8 拍约 5 个起音，副歌约 6 个，句尾保留长音或换气。bpm 已确定。
+节奏以传入的 bpm 为准。groove 为 pop 时，用四拍流行乐的反拍、八分音符和长短对比。主歌每两小节约 9–11 个起音，副歌约 9–10 个，句头可从半拍进入，副歌重音要有辨识度。保留句尾长音和换气。groove 为 soft 时留更多空间，每两小节约 8–9 个起音，尾音延长半拍。
+仅返回 {"key":"C 大调","interpretation":"一句中文音乐解读","sections":[{"id":"section-1","notes":[[0,60,1,0.55]]}]}，为输入中每个 id 返回且只返回一个段落。示例仅展示格式。每个音符为 [相对拍位,MIDI 音高,时值,力度]。拍位从该乐句的 0 起算，第一小节有音，拍位与时值为 ${plan.grid} 的倍数，允许弱起，风格为 ${plan.style}，且总和不超过 min(16,段落拍数)。主歌和副歌有四小节时，后两小节继续写回应句。音高 ${handPlayLow}–${handPlayHigh}，力度 (0,1]，单声部。
 ` + JSON.stringify({ sections, bpm: plan.bpm, curve: describeCurve(draft.curve), scene: draft.scene.trim(),
-        intent: intent.trim(), durationSeconds: draft.durationSeconds, instrument, ...(retry ? { retry: true } : {}) });
+        intent: intent.trim(), durationSeconds: draft.durationSeconds, instrument, groove: plan.groove, ...(retry ? { retry: true } : {}) });
   }
   const opening = retry ? "上次输出是无法读取的音符片段。重新写五段完整乐句，直接从 JSON 左花括号开始。\n" : "";
-  return opening + `为心情速写写原创中文流行歌曲的可手弹主旋律。采用四拍、短句、两小节问答、留白和主题回归的手弹谱写法。应用按 durationSeconds 安排主歌、副歌和总时长，你只写五个独立的 4/4 拍乐句模板。每段拍位单独从 0 起算，直接返回一个完整、闭合的 JSON 对象。
+  return popPrompt(profileFor(draft,intent)) + opening + `为心情速写写原创中文流行歌曲的可手弹主旋律。采用四拍、短句、两小节问答、留白和主题回归的手弹谱写法。应用按 durationSeconds 安排主歌、副歌和总时长，你只写五个独立的 4/4 拍乐句模板。每段拍位单独从 0 起算，直接返回一个完整、闭合的 JSON 对象。
 输出结构示例：{"sections":[{"role":"intro","notes":[[0,60,1,0.55]]},{"role":"verse","notes":[[0,62,1,0.62]]},{"role":"chorus","notes":[[0,67,1.5,0.78]]},{"role":"bridge","notes":[[0,65,2,0.62]]},{"role":"outro","notes":[[0,60,2,0.5]]}],"bpm":92,"key":"C 大调","interpretation":"一句中文描述音乐如何发展"}。示例只展示数据形状，创作时重新设计音符。
 前奏、桥段和尾奏每段写 ${retry ? "4–8" : "6–10"} 个音符。主歌每两小节写 5–7 个起音，副歌每两小节写 6–8 个起音，让一句完整中文能唱进去。主歌和副歌第 8 拍以后继续写回应句，句尾保留能拖唱的长音或换气。每段最多四小节，第一小节有音符。每个音符为 [拍位,MIDI 音高,时值,力度]。每拍最多两个单音，拍位和时值均为 0.5 的倍数，拍位不小于 0、时值大于 0，二者之和不超过 16。音高为 ${handPlayLow}–${handPlayHigh} 的整数，力度大于 0 且不超过 1，bpm 为 30–260。
 根据 intent、scene 和 instrument 设计连贯旋律。优先用普通大小调、级进和重复节奏，句尾留出换气。curve 是 [相对进程,心情强度]，两值均为 0–1。curve 为空时，根据场景和创作描述安排旋律和情绪起伏。主歌提出动机，副歌第一小节写易记、可反复唱的独立核心旋律，副歌在音区、节奏或音程上与主歌明显区分。桥段换一种走向，尾奏落在调内稳定音。
@@ -120,10 +123,15 @@ function arrangement(bars: number) {
   });
 }
 
-function scoreMeter(draft: MoodInput, tempo: number) {
+const requestedBpm = (text:string) => /(?:^|[^0-9])([0-9]{2,3}(?:\.[0-9]+)?)\s*bpm\b/i.exec(text)?.[1];
+function scoreMeter(draft: MoodInput, tempo: number, exact = false) {
   const duration = draft.durationSeconds;
   if (!Number.isInteger(duration) || duration < 1 || duration > maxMoodDuration)
     throw Error("生成时长须在 1 秒至 10 分钟内。");
+  if (exact) {
+    const bpm=clamp(tempo*moodTempoMultiplier(draft.tempoMultiplier),30,260);
+    return {bars:duration*bpm/240,bpm};
+  }
   const bars = clamp(Math.round(duration * tempo * moodTempoMultiplier(draft.tempoMultiplier) / 240),
     Math.ceil(duration * 30 / 240), Math.floor(duration * 260 / 240));
   return { bars, bpm: bars * 240 / duration };
@@ -131,13 +139,25 @@ function scoreMeter(draft: MoodInput, tempo: number) {
 
 function moodTempo(draft: MoodInput, intent: string, bright: boolean) {
   const intensity = draft.curve.length ? draft.curve.reduce((sum, point) => sum + point.y, 0) / draft.curve.length : 0.5;
-  return clamp(Number(/(\d{2,3})\s*bpm/i.exec(intent)?.[1]) || Math.round(72 + intensity * 36 + (bright ? 9 : 0)), 60, 144);
+  const specified = Number(requestedBpm(intent));
+  const slow = /慢歌|慢节奏|慢一点|稍慢|放慢|舒缓/u.test(intent);
+  const estimate = !slow && draft.style === "dance" ? 124 + intensity * 8 : !slow && draft.style === "ballad" ? 88 + intensity * 8 : slow ? 86 + intensity * 16 : 108 + intensity * 16 + (bright ? 8 : 0);
+  const profile = profileFor(draft, intent);
+  const target = profile && !slow ? estimate + (profile.bpm - estimate) * profile.strength / 100 : estimate;
+  return clamp(specified || Math.round(target), 30, 260);
 }
 
 const brightMood = /欢快|明亮|轻快|希望|开心|晴|热闹|大调/u;
 
+export function previewMoodBpm(draft: MoodInput, intent: string) {
+  const tempo = moodTempo(draft, intent, brightMood.test(draft.scene + " " + intent));
+  return Number.isInteger(draft.durationSeconds) && draft.durationSeconds >= 1 && draft.durationSeconds <= maxMoodDuration
+    ? scoreMeter(draft, tempo, !!requestedBpm(intent)).bpm : clamp(tempo * moodTempoMultiplier(draft.tempoMultiplier), 30, 260);
+}
+
 export function planMoodScore(draft: MoodInput, intent: string) {
-  const meter = scoreMeter(draft, moodTempo(draft, intent, brightMood.test(draft.scene + " " + intent)));
+  const tempo = moodTempo(draft, intent, brightMood.test(draft.scene + " " + intent));
+  const meter = scoreMeter(draft, tempo, !!requestedBpm(intent));
   let start = 0;
   const sections = arrangement(meter.bars).map(({ role, beats }, index) => {
     const end = start + beats;
@@ -145,7 +165,8 @@ export function planMoodScore(draft: MoodInput, intent: string) {
     start = end;
     return section;
   });
-  return { ...meter, sections, timeline: moodTimeline(draft) };
+  const reference = profileFor(draft, intent);
+  return { ...meter, pop: reference, fixedBpm: !!requestedBpm(intent), sections, timeline: moodTimeline(draft), style: draft.style ?? reference?.style ?? "pop", grid: draft.gridMode === "practice" ? .5 : .25, groove: (draft.style ? draft.style !== "ballad" : tempo * moodTempoMultiplier(draft.tempoMultiplier) >= 102) ? "pop" : "soft" };
 }
 
 type MoodScorePlan = ReturnType<typeof planMoodScore>;
@@ -156,10 +177,10 @@ function melodySignature(notes: PhraseNote[]) {
   return JSON.stringify([...melody].sort(([a], [b]) => a - b));
 }
 
-function handPlayable(phrase: PhraseNote[], preserveRegister = false) {
+function handPlayable(phrase: PhraseNote[], preserveRegister = false, unit = .5) {
   const onsets = new Map<number, PhraseNote>();
   for (const note of phrase) {
-    const beat = Math.min(phraseBeats - 0.5, Math.round(note.beat * 2) / 2);
+    const beat = Math.min(phraseBeats - unit, Math.round(note.beat / unit) * unit);
     if (note.pitch > (onsets.get(beat)?.pitch ?? 0)) onsets.set(beat, { ...note, beat });
   }
   const notes = [...onsets.values()].sort((a, b) => a.beat - b.beat);
@@ -170,7 +191,7 @@ function handPlayable(phrase: PhraseNote[], preserveRegister = false) {
     const target = preserveRegister ? note.pitch : previous;
     const pitch = matching.reduce((a, b) => Math.abs(a - target) <= Math.abs(b - target) ? a : b);
     previous = pitch;
-    const length = Math.min(Math.max(0.5, Math.round(note.length * 2) / 2),
+    const length = Math.min(Math.max(unit, Math.round(note.length / unit) * unit),
       (notes[index + 1]?.beat ?? phraseBeats) - note.beat);
     return { ...note, pitch, length };
   });
@@ -184,7 +205,7 @@ function keyPitchClasses(key: string) {
   return new Set(intervals.map(interval => (tonic + interval) % 12));
 }
 
-function addSungOnsets(template: PhraseNote[], span: number, role: "verse" | "chorus", scale: Set<number>) {
+function addSungOnsets(template: PhraseNote[], span: number, role: "verse" | "chorus", scale: Set<number>, pop: boolean, target?: number) {
   const result: PhraseNote[] = [];
   for (let start = 0; start < span; start += 8) {
     const end = Math.min(span, start + 8);
@@ -192,7 +213,7 @@ function addSungOnsets(template: PhraseNote[], span: number, role: "verse" | "ch
       .map(note => ({ ...note, length: Math.min(note.length, span - note.beat) }));
     const last = phrase.at(-1);
     const ending = last ? Math.max(last.beat + last.length, end - 0.5) : end;
-    const goal = end - start >= 8 ? (role === "chorus" ? 6 : 5) : 3;
+    const goal = end - start >= 8 ? target ?? (role === "chorus" ? (pop ? 9 : 6) : (pop ? 7 : 5)) : (pop ? 4 : 3);
     const previousPhrase = result.at(-1);
     const pickupStart = Math.max(start + 0.5, (phrase[0]?.beat ?? start) - 2,
       previousPhrase ? previousPhrase.beat + previousPhrase.length : start);
@@ -234,6 +255,7 @@ function arrangeScore(draft: MoodInput, track: string, tempo: number, key: strin
   const timeline = plan?.timeline ?? moodTimeline(draft);
   const cubics = moodCubics(draft.curve);
   const scale = keyPitchClasses(key);
+  const pop = plan?.groove === "pop" || !plan && local && bpm >= 102;
   const notes: Note[] = [];
   const sections: ScoreSection[] = [];
   let start = 0;
@@ -244,8 +266,18 @@ function arrangeScore(draft: MoodInput, track: string, tempo: number, key: strin
       const repeat = (offset - start) / phraseBeats;
       const articulation = role === "verse" && repeat % 2 ? 0.85 : 1;
       const template = (plan && !local ? phrases.get(plan.sections[sections.length - 1].id) : phrases.get(role))!;
+      const span = Math.min(phraseBeats, end - offset);
+      const vocal = role === "verse" || role === "chorus";
+      const target = (plan || local) && vocal
+        ? clamp((role === "chorus" ? plan?.pop?.refrain : plan?.pop?.units) ?? 9, 9, 10)
+          + (pop || role === "verse" ? 1 : 0)
+        : undefined;
+      const addAnswer = (pop || target) && span > 8 && !template.some(note => note.beat >= 8);
+      const opening = addAnswer ? template.map(note => ({ ...note, length: Math.min(note.length, 8 - note.beat) })) : template;
+      const developed = addAnswer ? opening.concat(opening.map(note => ({ ...note, beat: note.beat + 8,
+        velocity: note.velocity * .93 }))) : template;
       const phrase = role === "verse" || role === "chorus"
-        ? addSungOnsets(template, Math.min(phraseBeats, end - offset), role, scale) : template;
+        ? addSungOnsets(developed, span, role, scale, pop, target) : template;
       for (const note of phrase) {
         const beat = offset + note.beat;
         if (beat >= end) continue;
@@ -257,12 +289,16 @@ function arrangeScore(draft: MoodInput, track: string, tempo: number, key: strin
         const quiet = emotion && /伤心|低落|平静|思念/u.test(emotion);
         const tense = emotion && /焦虑|紧张/u.test(emotion);
         const release = emotion && /释然|放下/u.test(emotion);
-        const accent = dynamics * (role === "chorus" ? 1.08 : 1) * (light || tense ? 1.12 : quiet ? 0.8 : 1);
-        const pitch = local && light && note.pitch + 12 <= handPlayHigh ? note.pitch + 12
-          : local && quiet && note.pitch - 12 >= handPlayLow ? note.pitch - 12 : note.pitch;
+        const count = note.beat % 4;
+        const pulse = !pop ? 1 : count === 0 || count === 1 || count === 3 ? 1.12
+          : count === .5 || count === 2.5 ? .88 : 1;
+        const accent = dynamics * pulse * (role === "chorus" ? 1.08 : 1) * (light || tense ? 1.12 : quiet ? 0.8 : 1);
+        const pitch = note.pitch;
         const shape = light ? 0.72 : tense ? 0.55 : quiet || release ? 1 : local && intensity !== undefined ? 1 - intensity * 0.22 : 1;
-        notes.push({ ...note, id: uid(), track, beat, pitch,
-          length: Math.min(note.length * articulation * shape, end - beat),
+        const written = Math.min(note.length, end - beat);
+        const length = Math.min(note.length * articulation * shape, end - beat);
+        notes.push({ ...note, id: uid(), track, beat, pitch, length,
+          ...(length < written ? { instrumentGate: length / written } : {}),
           velocity: clamp(note.velocity * accent, 0.01, 1),
         });
       }
@@ -270,6 +306,20 @@ function arrangeScore(draft: MoodInput, track: string, tempo: number, key: strin
     start = end;
   }
   notes.sort((a, b) => a.beat - b.beat);
+  key = applyRequestedKey(notes, key, plan?.pop);
+  applyPop(notes, sections, key, plan?.pop ?? profileFor(draft));
+  // Finish on one sustained tonic. Keep the final beat clear for the release.
+  const outro = sections.at(-1);
+  if (outro?.role === "outro" && outro.end - outro.start >= 8) {
+    const at = Math.floor(outro.end - 4);
+    while (notes.at(-1) && notes.at(-1)!.beat >= at) notes.pop();
+    const prev = notes.at(-1);
+    if (prev) prev.length = Math.min(prev.length, at - prev.beat);
+    const root = /^[A-G][#b♯♭]?/i.exec(key)?.[0] ?? "C";
+    const pitch = pitchOf(root[0].toUpperCase() + root.slice(1).replace("♯","#").replace("♭","b") + "4");
+    notes.push({ id: uid(), track, beat: at, pitch: pitch > 66 ? pitch - 12 : pitch,
+      length: outro.end - at - 1, velocity: .5 });
+  }
   return { bars, bpm, key, notes, interpretation, sections };
 }
 
@@ -281,7 +331,7 @@ export function parseMoodScore(raw: string, draft: MoodInput, track: string, pla
         typeof result.interpretation !== "string" || !result.interpretation.trim() || result.interpretation.length > 160)
       throw new MoodResponseError("模型返回的段落、调性或解读有误。");
     const phrases = new Map(plan.sections.map(section => {
-      const notes = handPlayable(phraseNotes(result.sections.find((item: { id?: string } | null) => item?.id === section.id)), true)
+      const notes = handPlayable(phraseNotes(result.sections.find((item: { id?: string } | null) => item?.id === section.id)), true, plan.grid)
         .filter(note => note.beat < section.end - section.start);
       if (!notes.length) throw new MoodResponseError("模型返回的乐句超出段落拍位。");
       return [section.id, notes] as const;
@@ -307,9 +357,11 @@ export function parseMoodScore(raw: string, draft: MoodInput, track: string, pla
 }
 
 export function composeMoodScore(draft: MoodInput, track: string, intent: string, plan?: MoodScorePlan) {
+  plan ??= planMoodScore(draft, intent);
   const request = draft.scene + " " + intent;
   const bright = brightMood.test(request);
   const tempo = moodTempo(draft, intent, bright);
+  const pop = plan?.groove === "pop" || !plan && tempo * moodTempoMultiplier(draft.tempoMultiplier) >= 102;
   const root = bright ? 60 : 57;
   const scale = [...(bright ? majorScale : minorScale), 12, 14];
   const motifs: Record<SectionRole, number[]> = {
@@ -321,11 +373,22 @@ export function composeMoodScore(draft: MoodInput, track: string, intent: string
   };
   const rhythms: Record<SectionRole, number[]> = {
     intro: [0, 2, 4, 6, 8, 10, 12, 14],
-    verse: [0, 1, 2, 4, 5.5, 7, 8, 9, 10, 12, 13.5, 14.5],
-    chorus: [0, 1.5, 2.5, 4, 5, 6, 8, 9.5, 10.5, 12, 13, 14],
+    verse: pop ? [0, .5, 1.5, 3, 4.5, 6, 8, 8.5, 10, 11.5, 12.5, 14] : [0, 1, 2, 4, 5.5, 7, 8, 9, 10, 12, 13.5, 14.5],
+    chorus: pop ? [0, .5, 1.5, 3, 4, 5.5, 8, 8.5, 9.5, 11, 12, 13.5] : [0, 1.5, 2.5, 4, 5, 6, 8, 9.5, 10.5, 12, 13, 14],
     bridge: [0, 1.5, 3, 5, 8, 9.5, 11, 13],
     outro: [0, 1.5, 3, 5, 8, 10, 12, 14],
   };
+  if (draft.style === "dance" && pop) {
+    rhythms.verse = [.5, 1, 1.75, 3, 4.5, 6.75, 8.5, 9, 9.75, 11, 12.5, 14.75];
+    rhythms.chorus = [0, .75, 1.5, 2.75, 4, 5.5, 8, 8.75, 9.5, 10.75, 12, 13.5];
+  } else if (pop && draft.gridMode === "production") {
+    rhythms.verse = [.5, 1, 1.75, 3, 4.5, 6, 8.5, 9, 9.75, 11.5, 12.5, 14];
+  }
+  if (plan?.pop && plan.pop.strength >= 50 && plan.pop.attacks >= 8) {
+    rhythms.chorus = [0, .5, 1.5, 2, 3, 4, 4.5, 5.5, 6, 8, 8.5, 9.5, 10, 11, 12, 12.5, 13.5, 14];
+    motifs.chorus = [4,4,5,7,5,4,2,4,5,4,4,5,7,5,4,2,1,0];
+  }
+  if (draft.gridMode === "practice") for (const role of sectionRoles) rhythms[role] = rhythms[role].map(n => Math.round(n * 2) / 2);
   const phrases = new Map(sectionRoles.map(role => [role, motifs[role].map((degree, index) => {
     const beat = rhythms[role][index];
     const gap = (rhythms[role][index + 1] ?? phraseBeats) - beat;
@@ -333,5 +396,5 @@ export function composeMoodScore(draft: MoodInput, track: string, intent: string
       velocity: role === "chorus" ? 0.76 : 0.63 };
   })]));
   return arrangeScore(draft, track, tempo, bright ? "C 大调" : "A 小调",
-    bright ? "主歌以短句铺陈，副歌抬高音区并回归同一旋律。" : "主歌从低处展开，副歌用上行主题回应，尾奏回落到主音。", phrases, plan, true);
+    bright ? "主歌以短句铺陈，副歌抬高音区并回归同一旋律。" : "主歌从低处展开，副歌用上行主题回应，尾奏回落到主音。", phrases, plan ?? planMoodScore(draft,intent), true);
 }

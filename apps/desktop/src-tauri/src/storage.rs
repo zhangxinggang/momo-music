@@ -6,10 +6,14 @@ use uuid::Uuid;
 use windows_sys::Win32::Security::Credentials::*;
 
 pub type Result<T> = std::result::Result<T, String>;
-pub struct Database(pub PathBuf);
+#[derive(Clone)]
+pub struct Database {
+    pub path: PathBuf,
+    pub identifier: String,
+}
 impl Database {
     pub fn open(&self) -> Result<Connection> {
-        let db = Connection::open(&self.0).map_err(err)?;
+        let db = Connection::open(&self.path).map_err(err)?;
         db.busy_timeout(Duration::from_secs(5)).map_err(err)?;
         Ok(db)
     }
@@ -17,6 +21,13 @@ impl Database {
         self.open()?.execute_batch("PRAGMA journal_mode=WAL;
           CREATE TABLE IF NOT EXISTS works(id TEXT PRIMARY KEY, title TEXT NOT NULL, data TEXT NOT NULL, updated INTEGER NOT NULL);
           CREATE TABLE IF NOT EXISTS profiles(id TEXT PRIMARY KEY, data TEXT NOT NULL, credential TEXT NOT NULL, active INTEGER NOT NULL);").map_err(err)
+    }
+
+    fn delete_work(&self, id: &str) -> Result<()> {
+        self.open()?
+            .execute("DELETE FROM works WHERE id=?1", [id])
+            .map_err(err)?;
+        Ok(())
     }
 }
 pub fn err(e: impl std::fmt::Display) -> String {
@@ -52,6 +63,11 @@ pub fn list_works(db: tauri::State<Database>) -> Result<Vec<Value>> {
     Ok(works)
 }
 
+#[tauri::command]
+pub fn delete_work(db: tauri::State<Database>, id: String) -> Result<()> {
+    db.delete_work(&id)
+}
+
 #[derive(Deserialize, Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct Profile {
@@ -75,11 +91,15 @@ impl Profile {
         Ok(())
     }
 }
-fn credential_name(id: &str) -> Vec<u16> {
-    format!("MomoMusic/{id}\0").encode_utf16().collect()
+fn credential_name(db: &Database, id: &str) -> Vec<u16> {
+    let namespace = match db.identifier.as_str() {
+        "studio.momo.music" => "MomoMusic",
+        other => other,
+    };
+    format!("{namespace}/{id}\0").encode_utf16().collect()
 }
-fn store_key(id: &str, key: &str) -> Result<()> {
-    let mut name = credential_name(id);
+fn store_key(db: &Database, id: &str, key: &str) -> Result<()> {
+    let mut name = credential_name(db, id);
     let bytes = key.as_bytes();
     if bytes.len() > 2560 {
         return Err("密钥过长".into());
@@ -97,10 +117,10 @@ fn store_key(id: &str, key: &str) -> Result<()> {
     }
     Ok(())
 }
-fn delete_key(id: &str) {
+fn delete_key(db: &Database, id: &str) {
     if !id.is_empty() {
         unsafe {
-            CredDeleteW(credential_name(id).as_ptr(), CRED_TYPE_GENERIC, 0);
+            CredDeleteW(credential_name(db, id).as_ptr(), CRED_TYPE_GENERIC, 0);
         }
     }
 }
@@ -121,7 +141,7 @@ pub fn read_key(db: &Database, profile_id: &str) -> Result<String> {
     unsafe {
         let mut cred = std::ptr::null_mut();
         if CredReadW(
-            credential_name(&id).as_ptr(),
+            credential_name(db, &id).as_ptr(),
             CRED_TYPE_GENERIC,
             0,
             &mut cred,
@@ -140,8 +160,8 @@ pub fn read_key(db: &Database, profile_id: &str) -> Result<String> {
 pub fn save_profile(db: tauri::State<Database>, profile: Profile, key: String) -> Result<()> {
     use rusqlite::OptionalExtension;
     profile.validate()?;
-    let mut db = db.open()?;
-    let tx = db
+    let mut connection = db.open()?;
+    let tx = connection
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(err)?;
     let old: String = tx
@@ -170,16 +190,16 @@ pub fn save_profile(db: tauri::State<Database>, profile: Profile, key: String) -
     )
     .map_err(err)?;
     if !key.is_empty() {
-        store_key(&credential, &key)?;
+        store_key(&db, &credential, &key)?;
     }
     if let Err(e) = tx.commit() {
         if !key.is_empty() {
-            delete_key(&credential);
+            delete_key(&db, &credential);
         }
         return Err(err(e));
     }
     if !key.is_empty() {
-        delete_key(&old);
+        delete_key(&db, &old);
     }
     Ok(())
 }
@@ -192,4 +212,34 @@ pub fn list_profiles(db: tauri::State<Database>) -> Result<Vec<Profile>> {
     let rows = stmt.query_map([], |r| r.get::<_, String>(0)).map_err(err)?;
     rows.map(|v| serde_json::from_str(&v.map_err(err)?).map_err(err))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Database;
+
+    #[test]
+    fn deleting_a_work_persists_and_leaves_other_works() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database {
+            path: dir.path().join("works.sqlite3"),
+            identifier: "studio.momo.music".into(),
+        };
+        db.init().unwrap();
+        db.open()
+            .unwrap()
+            .execute_batch("INSERT INTO works VALUES ('first','First','{}',1), ('second','Second','{}',2)")
+            .unwrap();
+
+        db.delete_work("first").unwrap();
+        db.delete_work("first").unwrap();
+
+        let remaining: (i64, String) = db.open()
+            .unwrap()
+            .query_row("SELECT count(*), min(id) FROM works", [], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })
+            .unwrap();
+        assert_eq!(remaining, (1, "second".into()));
+    }
 }
